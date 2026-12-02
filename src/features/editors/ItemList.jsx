@@ -50,8 +50,9 @@ function groupTemplates(plan, items) {
     ...plan.wallets.map((w) => ({ key: "cash|" + w.id, label: "Cash · " + w.name })),
     ...plan.cards.map((c) => ({ key: "card|" + c.id, label: "On " + c.name })),
   ];
-  const keyOf = (t) => (t.flow === "move" ? "move" : t.via ? t.via.kind + "|" + t.via.id : "");
+  const keyOf = (t) => (t.flow === "move" ? "move" : t.via ? t.via.kind + "|" + t.via.id : (t.flow || "out") === "out" && !t.budget ? "choose" : "");
   const groups = order.map((g) => ({ ...g, items: items.filter((t) => keyOf(t) === g.key) }));
+  groups.push({ key: "choose", label: "Paid however you choose", items: items.filter((t) => keyOf(t) === "choose") });
   groups.push({ key: "move", label: "Moves between your banks", items: items.filter((t) => keyOf(t) === "move") });
   const known = new Set(groups.map((g) => g.key));
   groups.push({ key: "other", label: "Payment method missing", items: items.filter((t) => !known.has(keyOf(t))) });

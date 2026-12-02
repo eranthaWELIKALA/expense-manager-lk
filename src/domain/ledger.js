@@ -5,6 +5,8 @@
      · direct   — standing order / transfer straight from the bank
      · cash     — withdrawn into a cash wallet, then spent
      · card     — charged now, billed to the bank next month
+   A monthly item can leave the method open ("choose when paying"):
+   it's in no account until it's paid, then in the one it was paid from.
    Bank and cash balances roll into next month automatically.
    Everything recorded is in the month it was recorded in, which is
    picked when it's recorded, whatever its date (see months.js).
@@ -41,7 +43,7 @@ export const hasAccount = (d, ref) => !!ref && listOf(d, ref.kind).some((x) => x
 
 /** The other accounts a budget is also paid from (template.also), that still exist — never its own. */
 const alsoVia = (d, t) => (Array.isArray(t.also) ? t.also : [])
-  .filter((v) => v && hasAccount(d, v) && !(v.kind === t.via.kind && v.id === t.via.id))
+  .filter((v) => v && hasAccount(d, v) && !(t.via && v.kind === t.via.kind && v.id === t.via.id))
   .map((v) => ({ kind: v.kind, id: v.id }));
 
 /** How a transfer reads, from each side. */
@@ -114,6 +116,7 @@ function computeLines(d, key, withBills) {
     if (o2.removed) return;
     const via = o2.via && o2.via.kind && o2.via.id ? { kind: o2.via.kind, id: o2.via.id } : null; // paid another way this month
     const base = { ...o, ...via, plan: o2.plan !== undefined ? o2.plan : o.plan };
+    if (via && base.choose) base.choose = false; // paid: it's in the account it was paid from
     const pays = Array.isArray(o2.payments) ? o2.payments.filter((p) => p && N(p.amount) > 0) : [];
     if (pays.length) return pushParts(base, o2, pays);
     const done = o2.done !== undefined ? !!o2.done : !!o.autoPaid;
@@ -199,12 +202,15 @@ function computeLines(d, key, withBills) {
     const budget = !!t.budget && t.flow !== "move" && t.flow !== "in"; // spent in several payments, total varies
     const due = day && !budget ? "due " + ordinal(day) : null;
     if (t.flow === "move") {
+      if (!t.via) return;
       push({ key: "t:" + t.id, label: t.name, kind: t.via.kind, id: t.via.id, flow: "out", plan: N(t.amount), origin: "move", tag: "transfer", day });
       push({ key: "tm:" + t.id, label: t.name, kind: "bank", id: t.to, flow: "in", plan: amt, origin: "move", tag: "transfer", locked: true, day });
     } else {
       const also = budget ? alsoVia(d, t) : [];
-      push({ key: "t:" + t.id, label: t.name, kind: t.via.kind, id: t.via.id, flow: t.flow === "in" ? "in" : "out", plan: N(t.amount), origin: "recurring",
-        tag: joinTags(budget ? "budget" : null, due), day, ...(budget ? { budget, ...(also.length ? { also } : {}) } : {}) });
+      // no payment method: you choose how when you pay it — until then it's in no account (kind/id null, choose)
+      const at = t.via && t.via.kind && t.via.id ? t.via : null;
+      push({ key: "t:" + t.id, label: t.name, kind: at ? at.kind : null, id: at ? at.id : null, flow: t.flow === "in" ? "in" : "out", plan: N(t.amount), origin: "recurring",
+        tag: joinTags(budget && at ? "budget" : null, due), day, ...(budget && at ? { budget, ...(also.length ? { also } : {}) } : {}), ...(at ? {} : { choose: true }) });
     }
   });
 
@@ -465,14 +471,16 @@ function doMonth(d, key, depth) {
   const spentDirect = ls.filter((l) => l.kind === "bank" && isSpend(l)).reduce((s, l) => s + val(l), 0);
   const spentCash = ls.filter((l) => l.kind === "cash" && isSpend(l)).reduce((s, l) => s + val(l), 0);
   const spentCard = cards.reduce((s, c) => s + c.charged, 0);
+  // monthly items paid however you choose, not paid yet: in no account, but still to pay
+  const toChoose = ls.filter((l) => !l.kind && isSpend(l) && !l.maybe).reduce((s, l) => s + val(l), 0);
   const planned = ls.filter(isSpend).reduce((s, l) => s + N(l.plan), 0);
   // money back lowers what this month's payments cost (never below nothing); other money in is income
   const paidBack = ls.filter((l) => isSpend(l) && l.back && !l.maybe).reduce((s, l) => s + Math.min(l.back, Math.max(0, val(l))), 0);
   const otherIn = ls.filter((l) => l.outside && !l.refund && l.flow === "in").reduce((s, l) => s + val(l), 0);
 
   return {
-    ls, banks, wallets, cards, earned, otherIn, spentDirect, spentCash, spentCard, planned, paidBack,
-    spent: spentDirect + spentCash + spentCard - paidBack, // what this month's spending really cost
+    ls, banks, wallets, cards, earned, otherIn, spentDirect, spentCash, spentCard, toChoose, planned, paidBack,
+    spent: spentDirect + spentCash + spentCard + toChoose - paidBack, // what this month's spending really cost
     inBank: banks.reduce((s, b) => s + b.closing, 0),
     inCash: wallets.reduce((s, w) => s + w.closing, 0),
     billsNext: cards.reduce((s, c) => s + c.due, 0),

@@ -102,6 +102,7 @@
 .route .d,.route-k .d:before{background:var(--acc)}
 .route .c,.route-k .c:before{background:var(--brass)}
 .route .k,.route-k .k:before{background:var(--violet)}
+.route .a,.route-k .a:before{background:var(--mute)}
 .route-k{display:flex;flex-wrap:wrap;gap:3px 10px;margin-top:6px;font-size:11px;color:var(--ink2)}
 .route-k span:before{content:"";display:inline-block;width:7px;height:7px;border-radius:2px;margin-right:5px}
 .ico-btn{width:38px;padding-left:0;padding-right:0}

@@ -27,6 +27,9 @@ import { useUndo } from "../history/useUndo";
 import { usePayments } from "./usePayments";
 import { PaymentsDialog } from "../budgets/PaymentsDialog";
 
+/** Where a monthly item paid however you choose sits until it's paid: no account yet. */
+const ANY_ACCOUNT = { key: "choose", kind: "choose", name: "any account" };
+
 const PICK = {
   templates: { title: "Change a monthly item", describe: (x) => fmt(x.amount) },
   incomes: { title: "Change a salary", describe: (x) => (x.variable ? "≈ " : "") + fmt((x.splits || []).reduce((s, p) => s + N(p.amount), 0)) },
@@ -236,12 +239,15 @@ export default function MonthPage() {
   const without = computeMonth(withoutMaybes(plan), mk);
   const shortBecause = withMaybes.short.filter((b) => !without.short.some((x) => x.o.id === b.o.id));
   const maybeTotal = allMaybes.reduce((s, l) => s + N(l.plan), 0);
-  const openRows = allAccounts.flatMap((a) => a.rows.filter(isOpen).map((line) => ({ line, account: a })));
+  const openRows = [
+    ...allAccounts.flatMap((a) => a.rows.filter(isOpen).map((line) => ({ line, account: a }))),
+    ...month.ls.filter((l) => l.choose && isOpen(l)).map((line) => ({ line, account: ANY_ACCOUNT })), // paid however you choose
+  ];
   const autoOpen = openRows.filter((r) => r.line.auto).length;
   const tickRows = hideAuto ? openRows.filter((r) => !r.line.auto) : openRows;
   const current = selected === "open" ? null : allAccounts.find((a) => a.key === selected) || allAccounts[0] || null;
   const salaries = month.ls.filter((l) => l.origin === "salary");
-  const routeTotal = month.spentDirect + month.spentCash + month.spentCard || 1;
+  const routeTotal = month.spentDirect + month.spentCash + month.spentCard + month.toChoose || 1;
   const pct = (v) => (Math.max(0, v) / routeTotal) * 100 + "%";
 
   return (
@@ -260,17 +266,21 @@ export default function MonthPage() {
 
       <div className="stats">
         <StatCard highlight label={`Left in ${plan.banks.length} bank${plan.banks.length === 1 ? "" : "s"}`} value={fmt(month.inBank)}
-          sub={`${fmt(month.inCash)} cash` + (month.short.length ? ` · ${month.short.length} short` : "")} />
+          sub={`${fmt(month.inCash)} cash` + (month.short.length ? ` · ${month.short.length} short` : "")
+            + (month.toChoose > 0.005 ? ` · ${fmt(month.toChoose)} more to pay from any account` : "")} />
         <StatCard label={month.otherIn > 0.005 ? "Money in" : "Salaries in"} value={fmt(month.earned + month.otherIn)}
           sub={(salaries.length ? `${salaries.filter((l) => l.done).length} of ${salaries.length} salaries received` : "No salaries yet")
             + (month.otherIn > 0.005 ? ` · ${fmt(month.otherIn)} other` : "")} />
         <StatCard label="Spent" value={fmt(month.spent)} subTone={overPlan ? "neg" : "pos"}
           sub={(month.paidBack > 0.005 ? `${fmt(month.paidBack)} paid back · ` : "")
             + (Math.abs(month.spent - month.planned) < 1 ? "On plan" : `${fmt(Math.abs(month.spent - month.planned))} ${overPlan ? "over" : "under"} plan`)}>
-          <div className="route" role="img" aria-label={`Direct ${fmt(month.spentDirect)}, cash ${fmt(month.spentCash)}, card ${fmt(month.spentCard)}`}>
+          <div className="route" role="img" aria-label={`Direct ${fmt(month.spentDirect)}, cash ${fmt(month.spentCash)}, card ${fmt(month.spentCard)}`
+            + (month.toChoose > 0.005 ? `, any account ${fmt(month.toChoose)}` : "")}>
             <i className="d" style={{ width: pct(month.spentDirect) }} /><i className="c" style={{ width: pct(month.spentCash) }} /><i className="k" style={{ width: pct(month.spentCard) }} />
+            {month.toChoose > 0.005 && <i className="a" style={{ width: pct(month.toChoose) }} />}
           </div>
-          <div className="route-k" aria-hidden><span className="d">Direct {fmt(month.spentDirect)}</span><span className="c">Cash {fmt(month.spentCash)}</span><span className="k">Card {fmt(month.spentCard)}</span></div>
+          <div className="route-k" aria-hidden><span className="d">Direct {fmt(month.spentDirect)}</span><span className="c">Cash {fmt(month.spentCash)}</span><span className="k">Card {fmt(month.spentCard)}</span>
+            {month.toChoose > 0.005 && <span className="a">Any {fmt(month.toChoose)}</span>}</div>
         </StatCard>
         <StatCard label="Still to tick" value={`${openRows.length} line${openRows.length === 1 ? "" : "s"}`}
           sub={`across ${new Set(openRows.map((r) => r.account.key)).size} accounts · ${fmt(month.billsNext)} card bills in ${nextLabel}`} />

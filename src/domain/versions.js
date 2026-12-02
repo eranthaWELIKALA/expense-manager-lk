@@ -47,7 +47,10 @@ export function versionedChanges(coll, before, after) {
  */
 export function canApplyToOneMonth(coll, before, after) {
   const changed = versionedChanges(coll, before, after);
-  if (coll === "templates") return changed.every((f) => f === "amount" || f === "via") && !(after.flow === "move" && changed.includes("via"));
+  if (coll === "templates") {
+    return changed.every((f) => f === "amount" || f === "via")
+      && !(changed.includes("via") && (after.flow === "move" || !after.via)); // "choose when paying" isn't a one-month change
+  }
   if (coll === "incomes") {
     if (changed.some((f) => f !== "splits")) return false;
     const a = before.splits || [], b = after.splits || [];

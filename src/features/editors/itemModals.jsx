@@ -6,7 +6,7 @@ import { validateAmount, validateDay, validateMonth, validateName } from "../../
 import { bankInfo, cardLogoIds, networkInfo } from "../../lib/banks";
 import {
   AlsoPaidWithField, BankField, CountField, InstallmentFields, LogoField, MoneyField, MonthField, NameField, PaidHowField, PaymentMethodField, TextField,
-  decodeAlso, decodeVia, defaultVia, encodeVia, monthChoices,
+  CHOOSE, decodeAlso, decodeVia, defaultVia, encodeVia, monthChoices, validateVia, viaOrChoose,
 } from "./fields";
 
 /* Add / edit dialogs for every plan collection.
@@ -165,18 +165,20 @@ export function IncomeModal({ plan, item, onSave, onClose, onDelete }) {
 export function RecurringModal({ plan, item, startMonth, onSave, onClose, onDelete }) {
   const form = useForm(
     {
-      name: str(item?.name), amount: str(item?.amount ?? ""), flow: item?.flow || "out", budget: item?.budget ? "budget" : "one", via: item ? encodeVia(item.via) : defaultVia(plan), to: item?.to || "",
+      name: str(item?.name), amount: str(item?.amount ?? ""), flow: item?.flow || "out", budget: item?.budget ? "budget" : "one",
+      via: !item ? defaultVia(plan) : item.via ? encodeVia(item.via) : item.flow === "out" || !item.flow ? CHOOSE : "", to: item?.to || "",
       also: (item?.also || []).map(encodeVia),
       month: item ? item.startMonth || "" : startMonth || "", day: str(item?.day ?? ""),
     },
     (v) => ({
-      name: validateName(v.name), amount: validateAmount(v.amount), via: v.via ? "" : "Choose how it's paid.",
+      name: validateName(v.name), amount: validateAmount(v.amount), via: validateVia(v.via, v.flow === "out" && v.budget !== "budget"),
       day: validateDay(v.day, "Due day"),
       to: v.flow === "move" && !v.to ? "Choose the bank it moves into." : v.flow === "move" && v.via === "bank|" + v.to ? "Pick a different bank." : "",
     }),
   );
   const save = form.guard((v) => {
-    const next = { ...(item || { id: uid("t"), active: true }), name: v.name.trim(), amount: numOr(v.amount), via: decodeVia(v.via), flow: v.flow };
+    const next = { ...(item || { id: uid("t"), active: true }), name: v.name.trim(), amount: numOr(v.amount), via: viaOrChoose(v.via), flow: v.flow };
+    if (!next.via) delete next.via; // choose when paying
     if (v.flow === "move") next.to = v.to; else delete next.to;
     if (v.flow === "out" && v.budget === "budget") next.budget = true; else delete next.budget;
     const also = next.budget ? decodeAlso(v.also, v.via) : [];
@@ -199,7 +201,8 @@ export function RecurringModal({ plan, item, startMonth, onSave, onClose, onDele
         </Field>
         <MoneyField form={form} label={form.values.flow === "out" && form.values.budget === "budget" ? "Budget each month" : "Amount each month"} />
         {form.values.flow === "out" && <PaidHowField form={form} />}
-        <PaymentMethodField plan={plan} form={form} label={form.values.flow === "in" ? "Received into" : form.values.flow === "move" ? "Move from" : "Pay with"} />
+        <PaymentMethodField plan={plan} form={form} label={form.values.flow === "in" ? "Received into" : form.values.flow === "move" ? "Move from" : "Pay with"}
+          choose={form.values.flow === "out" && form.values.budget !== "budget"} />
         {form.values.flow === "move" && <BankField plan={plan} form={form} name="to" label="Move into" />}
         <MonthField form={form} label="Starts in" none="Every month" choices={monthChoices(plan, { around: startMonth, keep: form.values.month })} />
         <CountField form={form} name="day" label="Due day" placeholder="optional" hint="Day of the month it's due." />
@@ -236,7 +239,7 @@ export const validateInstallment = (v, _plan) => ({
   prepaid: v.mode === "open" ? validateAmount(v.prepaid, { required: false, label: "Already paid" }) || (numOr(v.prepaid) >= numOr(v.total) && numOr(v.total) > 0 ? "Already paid must be less than the total." : "") : "",
   month: validateMonth(v.month), // may be before the plan: earlier months count as paid
   day: validateDay(v.day, "Due day"),
-  via: v.via ? "" : "Choose how it's paid.",
+  via: validateVia(v.via),
 });
 
 /** The installment a form describes: it starts in the month picked for its first payment. */
@@ -279,7 +282,8 @@ export const describe = {
       + (c.statementDay ? " · statement " + ordinal(c.statementDay) : c.dueDay ? " · pay by " + ordinal(c.dueDay) : "") + (c.note ? " · " + c.note : ""), amount: N(c.limit) > 0 ? "limit " + fmt(c.limit) : "" };
   },
   templates: (plan, t, viaLabel) => ({
-    sub: (t.flow === "move" ? viaLabel(plan, t.via) + " → " + ((plan.banks.find((b) => b.id === t.to) || {}).name || "—") : (t.flow === "in" ? "Receive · " : "") + viaLabel(plan, t.via))
+    sub: (t.flow === "move" ? viaLabel(plan, t.via) + " → " + ((plan.banks.find((b) => b.id === t.to) || {}).name || "—")
+      : (t.flow === "in" ? "Receive · " : "") + (t.via ? viaLabel(plan, t.via) : "Choose when paying"))
       + (t.budget && t.also && t.also.length ? " · also " + t.also.map((v) => viaLabel(plan, v).replace(/^\w+ · /, "")).join(", ") : "")
       + (t.budget ? " · budget" : "") + (t.day ? " · due " + ordinal(t.day) : "") + (t.startMonth ? " · from " + mShort(t.startMonth) : ""),
     amount: (t.budget ? "≤ " : "") + fmt(t.amount),

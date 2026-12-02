@@ -29,7 +29,7 @@
 */
 
 import { uid } from "./ids";
-import { billSet, billsIn, blankMonth, cardTotal, computeMonth, lines } from "./ledger";
+import { billSet, billsIn, blankMonth, cardTotal, computeMonth, hasAccount, lines } from "./ledger";
 import { currentMonthKey, isDateISO, isMonthKey, mDiff, nextM, prevM } from "./months";
 import { N } from "./format";
 import { normalizeLog } from "./history";
@@ -554,10 +554,36 @@ export function usageOf(d, coll, id) {
 
 /** Human label for a payment method ("Card · Everyday card"). */
 export function viaLabel(d, via) {
-  if (!via) return "—";
+  if (!via || !via.kind) return "—";
   const list = via.kind === "card" ? d.cards : via.kind === "cash" ? d.wallets : d.banks;
   const name = (list.find((x) => x.id === via.id) || {}).name || "missing";
   return ({ bank: "Bank", cash: "Cash", card: "Card" })[via.kind] + " · " + name;
+}
+
+/**
+ * How line `key` was paid most recently, newest first (up to `n`, at most once each), looking back from
+ * month `mk` (itself included) — the methods to offer first when paying it again. When it has none yet,
+ * the methods used for anything recently.
+ */
+export function recentVias(d, key, mk, n = 3) {
+  const out = [];
+  const add = (v) => {
+    if (out.length < n && v && v.kind && v.id && hasAccount(d, v) && !out.some((x) => x.kind === v.kind && x.id === v.id)) out.push({ kind: v.kind, id: v.id });
+  };
+  const months = Object.keys(d.months || {}).filter((k) => k <= mk).sort().reverse().slice(0, 12);
+  for (const k of months) {
+    const M = d.months[k];
+    const ov = (M.ov || {})[key] || {};
+    const pays = Array.isArray(ov.payments) ? ov.payments.filter((p) => p && p.via) : [];
+    pays.slice().sort((a, b) => String(b.date || "").localeCompare(String(a.date || ""))).forEach((p) => add(p.via));
+    if (ov.done && ov.via) add(ov.via);
+  }
+  if (out.length) return out;
+  // nothing yet for this one: what's been paid with lately
+  const paid = months.slice(0, 2).flatMap((k) => lines(d, k)).filter((l) => l.flow === "out" && l.kind && (l.done || l.origin === "part") && !l.maybe && l.origin !== "bill")
+    .sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")));
+  paid.forEach((l) => add({ kind: l.kind, id: l.id }));
+  return out;
 }
 
 /** The first month this plan covers (balances start there). */

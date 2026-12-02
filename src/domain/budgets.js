@@ -17,6 +17,7 @@ export const hasPayments = (line) => !!(line && (line.budget || line.portions ||
 
 /** The accounts a line is paid from: its own first, then a budget's others. */
 export const paidWith = (line) => {
+  if (!line.kind) return [...(line.also || [])]; // paid however you choose: no account of its own
   const own = { kind: line.kind, id: line.id };
   return [own, ...(line.also || []).filter((v) => !sameVia(v, own))];
 };

@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { blankMonth } from "../../domain";
 import { NewExpenseModal, RecordPaymentModal } from "./ExpenseModal";
+import { RecurringModal } from "./itemModals";
 
 afterEach(cleanup);
 
@@ -253,5 +254,72 @@ describe("a budget's card payment", () => {
     fireEvent.click(screen.getByRole("button", { name: "Add payment" }));
     await vi.waitFor(() => expect(onSave).toHaveBeenCalled());
     expect(onSave.mock.calls[0][0]).toMatchObject({ type: "pay", monthKey: "2026-08", payment: { amount: 4000, date: "2026-08-25" } });
+  });
+});
+
+describe("a monthly expense paid however you choose", () => {
+  /* Fuel has no method: last month it was paid in cash. */
+  const choosy = {
+    ...plan, active: "2026-09", start: "2026-08",
+    wallets: [{ id: "w1", name: "Cash", from: "b1", amount: 0 }],
+    templates: [...plan.templates, { id: "t2", name: "Fuel", amount: 8000, flow: "out" }],
+    months: { "2026-08": { ...blankMonth(), ov: { "t:t2": { done: true, actual: 7800, via: { kind: "cash", id: "w1" } } } }, "2026-09": blankMonth() },
+  };
+
+  it("can be set up with “Choose when paying”, and is saved with no method", async () => {
+    const onSave = vi.fn();
+    render(<NewExpenseModal plan={plan} monthKey="2026-08" onSave={onSave} onClose={() => {}} />);
+    fireEvent.change(screen.getByLabelText("What for"), { target: { value: "Fuel" } });
+    fireEvent.change(screen.getByLabelText("Amount each month"), { target: { value: "8000" } });
+    fireEvent.change(screen.getByLabelText("Pay with"), { target: { value: "any" } });
+    expect(screen.getByText(/isn't taken from any account until you pay it/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Add expense" }));
+    await vi.waitFor(() => expect(onSave).toHaveBeenCalled());
+    const { item } = onSave.mock.calls[0][0];
+    expect(item).toMatchObject({ name: "Fuel", amount: 8000, flow: "out" });
+    expect(item).not.toHaveProperty("via");
+  });
+
+  it("isn't offered for installments or what-ifs", () => {
+    render(<NewExpenseModal plan={plan} monthKey="2026-08" initialType="maybe" onSave={() => {}} onClose={() => {}} />);
+    expect(screen.queryByRole("option", { name: "Choose when paying" })).toBeNull();
+  });
+
+  it("when ticked off, starts on how it was paid last time, with recent ways first", () => {
+    const fuel = { key: "t:t2", label: "Fuel", kind: null, id: null, choose: true, flow: "out", origin: "recurring", plan: 8000, remaining: 8000, done: false };
+    render(<RecordPaymentModal plan={choosy} monthKey="2026-09" fixedLine={fuel} onSave={() => {}} onClose={() => {}} />);
+    const via = screen.getByLabelText("Paid with");
+    expect(via.value).toBe("cash|w1");
+    expect(via.querySelector('optgroup[label="Recently used"]').textContent).toContain("Cash");
+  });
+
+  it("with no history yet, waits for you to pick", () => {
+    const fuel = { key: "t:t2", label: "Fuel", kind: null, id: null, choose: true, flow: "out", origin: "recurring", plan: 8000, remaining: 8000, done: false };
+    render(<RecordPaymentModal plan={plan} monthKey="2026-08" fixedLine={fuel} onSave={() => {}} onClose={() => {}} />);
+    expect(screen.getByLabelText("Paid with").value).toBe("");
+  });
+});
+
+describe("RecurringModal — paid however you choose", () => {
+  const fuel = { id: "t2", name: "Fuel", amount: 8000, flow: "out", active: true };
+
+  it("shows it as “Choose when paying” and keeps it that way", async () => {
+    const onSave = vi.fn();
+    render(<RecurringModal plan={plan} item={fuel} onSave={onSave} onClose={() => {}} />);
+    expect(screen.getByLabelText("Pay with").value).toBe("any");
+    fireEvent.change(screen.getByLabelText("Amount each month"), { target: { value: "9000" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await vi.waitFor(() => expect(onSave).toHaveBeenCalled());
+    expect(onSave.mock.calls[0][0]).toMatchObject({ id: "t2", amount: 9000 });
+    expect(onSave.mock.calls[0][0]).not.toHaveProperty("via");
+  });
+
+  it("asks for an account once it's a budget", async () => {
+    const onSave = vi.fn();
+    render(<RecurringModal plan={plan} item={fuel} onSave={onSave} onClose={() => {}} />);
+    fireEvent.change(screen.getByLabelText("How it's paid"), { target: { value: "budget" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByText(/only monthly expenses \(not budgets\) can be paid however you choose/)).toBeTruthy();
+    expect(onSave).not.toHaveBeenCalled();
   });
 });

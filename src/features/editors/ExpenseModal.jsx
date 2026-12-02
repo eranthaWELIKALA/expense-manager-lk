@@ -2,12 +2,12 @@ import React from "react";
 import { Combobox, Field, FormModal, RemoveButton, Segmented } from "../../components/ui";
 import { useForm } from "../../hooks/useForm";
 import {
-  dayMonthLabel, defaultDateFor, fmt, instType, isDateISO, isMonthKey, isPayable, lines, mLabel, numOr, ordinal, todayISO, uid, viaLabel,
+  dayMonthLabel, defaultDateFor, fmt, instType, isDateISO, isMonthKey, isPayable, lines, mLabel, numOr, ordinal, recentVias, todayISO, uid, viaLabel,
 } from "../../domain";
 import { validateAmount, validateDate, validateDay, validateMonth, validateName } from "../../lib/validation";
 import {
   AlsoPaidWithField, CountField, DateField, InstallmentFields, MoneyField, MonthField, NameField, PaidHowField, PaymentMethodField, TextField,
-  dateRule, decodeAlso, decodeVia, defaultVia, encodeVia, minDateFor, monthChoices, statementHint,
+  dateRule, decodeAlso, decodeVia, defaultVia, encodeVia, minDateFor, monthChoices, statementHint, validateVia, viaOrChoose,
 } from "./fields";
 import { INST_PLACEHOLDER, installmentDefaults, installmentFromForm, validateInstallment } from "./itemModals";
 
@@ -54,9 +54,11 @@ export function RecordPaymentModal({ plan, monthKey, fixedLine, onSave, onRemove
   // what's left of a bill, or the whole amount again; a budget's payments vary, so start empty
   const rest = (l) => (l.budget ? "" : String(l.remaining > 0.005 ? l.remaining : l.actual ?? l.plan));
   const start = { month: monthKey, date: defaultDateFor(monthKey), settle: "", note: "" };
+  // a line's own method; for one paid however you choose, the one it was paid with last (or nothing yet)
+  const viaFor = (l, k) => (l.kind ? l.kind + "|" + l.id : encodeVia(recentVias(plan, l.key, k)[0]));
   const form = useForm(
     fixedLine
-      ? { ...start, text: fixedLine.label, line: fixedLine.key, amount: rest(fixedLine), via: fixedLine.kind + "|" + fixedLine.id }
+      ? { ...start, text: fixedLine.label, line: fixedLine.key, amount: rest(fixedLine), via: viaFor(fixedLine, monthKey) }
       : { ...start, text: "", line: "", amount: "", via: defaultVia(plan) },
     (v) => ({
       text: validateName(v.text, "What for")
@@ -77,11 +79,12 @@ export function RecordPaymentModal({ plan, monthKey, fixedLine, onSave, onRemove
   const budget = !!(selected && selected.budget);
   const spent = selected ? selected.paid || 0 : 0;
   const settles = selected && (v.settle === "" ? !budget && amount >= left - 0.005 : v.settle === "yes"); // a budget closes only when you say so
+  const recent = selected && !selected.kind ? recentVias(plan, selected.key, mk).map(encodeVia) : []; // paid however you choose
 
   const options = due.map((l) => ({
     value: l.key,
     label: l.label,
-    sub: viaLabel(plan, { kind: l.kind, id: l.id }) + (l.tag ? " · " + l.tag : ""),
+    sub: (l.kind ? viaLabel(plan, { kind: l.kind, id: l.id }) : "Choose when paying") + (l.tag ? " · " + l.tag : ""),
     meta: l.budget
       ? (l.over ? fmt(l.paid - l.plan) + " over" : fmt(Math.max(0, l.plan - (l.paid || 0))) + " left")
       : l.done ? "paid · " + fmt(l.paid || l.actual || l.plan) : l.paid > 0 ? fmt(l.remaining) + " left" : fmt(l.plan),
@@ -89,7 +92,7 @@ export function RecordPaymentModal({ plan, monthKey, fixedLine, onSave, onRemove
 
   const pick = (o) => {
     const l = due.find((x) => x.key === o.value);
-    form.setValues((vals) => ({ ...vals, text: l.label, line: l.key, amount: rest(l), via: l.kind + "|" + l.id, settle: "" }));
+    form.setValues((vals) => ({ ...vals, text: l.label, line: l.key, amount: rest(l), via: viaFor(l, vals.month), settle: "" }));
   };
 
   const save = form.guard((vals) => {
@@ -135,8 +138,10 @@ export function RecordPaymentModal({ plan, monthKey, fixedLine, onSave, onRemove
         <MoneyField form={form} label={budget
           ? (selected.over ? `Amount paid · ${fmt(selected.paid - selected.plan)} over budget` : `Amount paid · ${fmt(Math.max(0, selected.plan - spent))} left in budget`)
           : selected ? (selected.paid > 0 && !selected.done ? `Amount paid now · ${fmt(left)} left` : "Amount paid") : "Amount"} />
-        <PaymentMethodField plan={plan} form={form} label="Paid with" hint={statementHint(plan, decodeVia(v.via), mk)}
-          preferred={budget && selected.also ? [encodeVia(selected), ...selected.also.map(encodeVia)] : undefined} preferredLabel={budget ? `For ${selected.label}` : undefined} />
+        <PaymentMethodField plan={plan} form={form} label="Paid with"
+          hint={statementHint(plan, decodeVia(v.via), mk) || (selected && !selected.kind ? "Any account — it goes into the one you pick, for this month." : undefined)}
+          preferred={budget && selected.also ? [encodeVia(selected), ...selected.also.map(encodeVia)] : recent.length ? recent : undefined}
+          preferredLabel={budget ? `For ${selected.label}` : recent.length ? "Recently used" : undefined} />
         {!fixedLine && <MonthField form={form} label="Month" choices={monthChoices(plan, { around: monthKey, keep: v.month })} />}
         <DateField form={form} label="Date" min={minDate}
           hint={ahead && !selected ? "In the future — saved as scheduled, not paid." : undefined} />
@@ -196,7 +201,7 @@ export function NewExpenseModal({ plan, monthKey, initialType = "monthly", budge
       : {
         name: validateName(v.name),
         amount: validateAmount(v.amount, { positive: true }),
-        via: v.via ? "" : "Choose how it's paid.",
+        via: validateVia(v.via, v.type === "monthly" && v.budget !== "budget"),
         month: validateMonth(v.month),
         day: v.type === "monthly" && v.budget !== "budget" ? validateDay(v.day, "Due day") : "",
         date: v.type === "maybe" ? validateDate(v.date, dateRule(plan)) : "",
@@ -212,10 +217,11 @@ export function NewExpenseModal({ plan, monthKey, initialType = "monthly", budge
       return onSave({ type: "maybe", monthKey: vals.month, item: { name: vals.name.trim(), amount: numOr(vals.amount), kind: via.kind, targetId: via.id, date: vals.date } });
     }
     const day = Math.round(numOr(vals.day));
+    const via = viaOrChoose(vals.via); // null: choose when paying
     return onSave({
       type: vals.type,
       item: {
-        id: uid("t"), name: vals.name.trim(), amount: numOr(vals.amount), via: decodeVia(vals.via), flow: "out", active: true, startMonth: vals.month,
+        id: uid("t"), name: vals.name.trim(), amount: numOr(vals.amount), ...(via ? { via } : {}), flow: "out", active: true, startMonth: vals.month,
         ...(vals.budget === "budget" ? { budget: true, ...(decodeAlso(vals.also, vals.via).length ? { also: decodeAlso(vals.also, vals.via) } : {}) } : day >= 1 ? { day } : {}),
       },
     });
@@ -227,7 +233,7 @@ export function NewExpenseModal({ plan, monthKey, initialType = "monthly", budge
       {!budgetOnly && <Segmented label="Expense type" options={TYPES} value={v.type} onChange={(t) => form.set("type", t)} />}
       <NameField form={form} label="What for" placeholder={v.type === "installment" ? INST_PLACEHOLDER[instType(v.itype).value] : v.type === "maybe" ? "e.g. New phone" : v.budget === "budget" ? "e.g. Cricket" : "e.g. Electricity"} />
       <div className="form-grid">
-        <PaymentMethodField plan={plan} form={form} label={budgetOnly ? "Mainly paid with" : "Pay with"} />
+        <PaymentMethodField plan={plan} form={form} label={budgetOnly ? "Mainly paid with" : "Pay with"} choose={v.type === "monthly" && v.budget !== "budget"} />
         {v.type === "monthly" && <MoneyField form={form} label={v.budget === "budget" ? "Budget each month" : "Amount each month"} />}
         {v.type === "monthly" && <MonthField form={form} label="Starts in" choices={choices} />}
         {v.type === "monthly" && v.budget !== "budget" && <CountField form={form} name="day" label="Due day" placeholder="optional" hint="Day of the month it's due." />}

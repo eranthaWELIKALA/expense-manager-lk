@@ -160,7 +160,22 @@ export function LogoField({ form, name, label, networks = false }) {
  * Payment method: straight from a bank, from a cash pot, or on a card. Value is "kind|id".
  * `preferred` ("kind|id" list): accounts offered first, in their own group (a budget's accounts).
  */
-export function PaymentMethodField({ plan, form, name = "via", label = "Pay with", preferred, preferredLabel = "Usually", hint }) {
+/** "Pay with" left open on a monthly expense: you choose how each time you pay it. */
+export const CHOOSE = "any";
+export const CHOOSE_HINT = "It isn't taken from any account until you pay it. Then you pick how — the ones you used recently come first.";
+
+/** Check a "Pay with" choice; `canChoose`: "Choose when paying" is allowed here. */
+export const validateVia = (v, canChoose = false) => (!v ? "Choose how it's paid."
+  : v === CHOOSE && !canChoose ? "Choose an account — only monthly expenses (not budgets) can be paid however you choose." : "");
+
+/** The method a form's "Pay with" holds, or null for "Choose when paying". */
+export const viaOrChoose = (s) => (s === CHOOSE ? null : decodeVia(s));
+
+/**
+ * Pick a bank, cash pot or card. `preferred` (encoded) come first under `preferredLabel`.
+ * `choose` adds "Choose when paying" (CHOOSE) — for monthly expenses paid however you like.
+ */
+export function PaymentMethodField({ plan, form, name = "via", label = "Pay with", preferred, preferredLabel = "Usually", hint, choose = false }) {
   const empty = plan.banks.length + plan.wallets.length + plan.cards.length === 0;
   const groups = [
     { label: "Direct from bank", kind: "bank", items: plan.banks },
@@ -171,9 +186,10 @@ export function PaymentMethodField({ plan, form, name = "via", label = "Pay with
   const first = (preferred || []).map((v) => all.find((a) => a.value === v)).filter(Boolean);
   const isFirst = (v) => first.some((a) => a.value === v);
   return (
-    <Field label={label} error={form.errors[name]} hint={empty ? "Add a bank, cash pot or card in Setup first." : hint}>
+    <Field label={label} error={form.errors[name]} hint={empty ? "Add a bank, cash pot or card in Setup first." : form.values[name] === CHOOSE ? CHOOSE_HINT : hint}>
       <Select value={form.values[name] || ""} onChange={form.set(name)}>
         {!form.values[name] && <option value="">Choose how it's paid…</option>}
+        {(choose || form.values[name] === CHOOSE) && <option value={CHOOSE}>Choose when paying</option>}
         {first.length > 0 && <optgroup label={preferredLabel}>{first.map((a) => <option key={a.value} value={a.value}>{a.name} ({a.kind === "Direct from bank" ? "bank" : a.kind.toLowerCase()})</option>)}</optgroup>}
         {groups.map((g) => {
           const items = g.items.filter((x) => !isFirst(g.kind + "|" + x.id));
