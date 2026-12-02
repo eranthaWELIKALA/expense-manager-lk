@@ -7,7 +7,7 @@ import { useConfirm } from "../../contexts/ConfirmContext";
 import { useViewMonth } from "../../hooks/useViewMonth";
 import {
   computeMonth, fmt, lines, mLabel, mShort, nextM, monthRail,
-  N, isPayable, monthRange, offCalendar, setMonthDates, setOverride, markPaid, removeLine, addOneOff, addItem, openMonth, rollInto, ensureMonthsThrough, dayMonthLabel,
+  N, isPayable, setOverride, markPaid, removeLine, addOneOff, addItem, openMonth, rollInto, ensureMonthsThrough, dayMonthLabel,
   addTransfer, addMoneyBack, payCard, makeReal, withoutMaybes, viaLabel, firstMonth, instType,
 } from "../../domain";
 import { NewExpenseModal, RecordPaymentModal } from "../editors/ExpenseModal";
@@ -23,7 +23,6 @@ import { useItemEditor } from "../editors/useItemEditor";
 import { useUndo } from "../history/useUndo";
 import { usePayments } from "./usePayments";
 import { PaymentsDialog } from "../budgets/PaymentsDialog";
-import { MonthDatesDialog } from "./MonthDatesDialog";
 
 const PICK = {
   templates: { title: "Change a monthly item", describe: (x) => fmt(x.amount) },
@@ -158,12 +157,6 @@ export default function MonthPage() {
     setModal(null);
   };
   const editColl = modal && modal.startsWith("edit:") ? modal.slice(5) : null;
-  const saveDates = (dates) => {
-    update((d) => setMonthDates(d, mk, dates), { label: `${mLabel(mk)} dates ${dates.from === null && dates.to === null ? "back to the usual days" : "changed"}` });
-    const r = monthRange(setMonthDates(plan, mk, dates), mk);
-    toast.success(`${mLabel(mk)} now runs ${dayMonthLabel(r.from)} – ${dayMonthLabel(r.to)}.`);
-    setModal(null);
-  };
 
   const payLine = paying && (paying.month === mk ? month.ls : lines(plan, paying.month)).find((l) => l.key === paying.key);
   const closeViewing = useCallback(() => setViewing(null), []);
@@ -216,7 +209,7 @@ export default function MonthPage() {
 
   return (
     <>
-      <MonthNav value={mk} range={offCalendar(plan) ? monthRange(plan, mk) : null} onEditDates={canEdit ? () => setModal("dates") : undefined}
+      <MonthNav value={mk}
         items={pills} openedMonths={plan.months} onSelect={setMonth} onRecord={() => setAdding("record")} onNewExpense={() => setAdding("new")}
         onTransfer={() => setAdding("transfer")} onAction={onAction} canEdit={canEdit} />
 
@@ -320,7 +313,6 @@ export default function MonthPage() {
       {(adding === "new" || adding === "maybe") && <NewExpenseModal plan={plan} monthKey={mk} initialType={adding === "maybe" ? "maybe" : "monthly"} onSave={saveExpense} onClose={() => setAdding(null)} />}
       {(adding === "transfer" || adding === "back") && <TransferModal plan={plan} monthKey={mk} initialKind={adding === "back" ? "back" : "cash"} onSave={saveTransfer} onClose={() => setAdding(null)} />}
       {adding && adding.payCard && <TransferModal plan={plan} monthKey={mk} initialKind="card" initialTo={"card|" + adding.payCard} onSave={saveTransfer} onClose={() => setAdding(null)} />}
-      {modal === "dates" && <MonthDatesDialog plan={plan} monthKey={mk} onClose={() => setModal(null)} onSave={saveDates} />}
       {modal === "income" && <IncomeReceivedModal plan={plan} monthKey={mk} onSave={saveIncome} onClose={() => setModal(null)} />}
       {editColl && (
         <PickItemModal {...PICK[editColl]} items={plan[editColl]} onClose={() => setModal(null)}

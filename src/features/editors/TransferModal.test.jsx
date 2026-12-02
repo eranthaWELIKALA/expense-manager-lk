@@ -30,6 +30,22 @@ describe("TransferModal — paying a card", () => {
   });
 });
 
+describe("TransferModal — the month it's in", () => {
+  it("is the month on screen unless you pick another, whatever the date", async () => {
+    const onSave = vi.fn();
+    render(<TransferModal plan={plan} monthKey="2026-09" initialKind="bank" onSave={onSave} onClose={() => {}} />);
+    expect(screen.getByLabelText("Month").value).toBe("2026-09");
+    fireEvent.change(screen.getByLabelText("Month"), { target: { value: "2026-08" } });
+    fireEvent.change(screen.getByLabelText("Date"), { target: { value: "2026-09-02" } });
+    fireEvent.change(screen.getByLabelText("Amount"), { target: { value: "100" } });
+    fireEvent.click(screen.getByRole("button", { name: "Record" }));
+    await vi.waitFor(() => expect(onSave).toHaveBeenCalled());
+    expect(onSave.mock.calls[0][0]).toMatchObject({
+      kind: "bank", monthKey: "2026-08", from: { kind: "bank", id: "b1" }, to: { kind: "bank", id: "b2" }, amount: 100, date: "2026-09-02",
+    });
+  });
+});
+
 describe("TransferModal — money back", () => {
   /* Aug also has a 50,000 hospital bill, paid from Main. */
   const withBill = {

@@ -2,10 +2,10 @@ import React, { useEffect } from "react";
 import { Combobox, Field, FormModal, Segmented, Select } from "../../components/ui";
 import { useForm } from "../../hooks/useForm";
 import {
-  defaultDateIn, entryMonth, firstMonth, fmt, isDateISO, mLabel, mShort, monthOfDate, numOr, computeMonth, paidSpending, statementName, val, viaLabel,
+  defaultDateFor, fmt, isMonthKey, mLabel, mShort, numOr, computeMonth, paidSpending, statementName, val, viaLabel,
 } from "../../domain";
-import { validateAmount, validateDate } from "../../lib/validation";
-import { DateField, MoneyField, TextField, countsIn, maxDate, minDateFor } from "./fields";
+import { validateAmount, validateDate, validateMonth } from "../../lib/validation";
+import { DateField, MoneyField, MonthField, TextField, dateRule, minDateFor, monthChoices, statementHint } from "./fields";
 
 export const TRANSFER_KINDS = [
   { value: "cash", label: "Get cash", hint: "Bank → cash" },
@@ -34,14 +34,10 @@ function defaults(plan, kind) {
   }
 }
 
-/** The month a card payment on `date` is recorded in: it's paid from a bank, so the plan's months. */
-const paymentMonth = (plan, date) => (isDateISO(date) ? entryMonth(plan, null, date) : null);
-
-/** What's outstanding on a card on a date: what's left of the bill due that month, otherwise what it owes. */
-export function cardOutstanding(plan, cardRef, date) {
+/** What's outstanding on a card in month `mk`: what's left of the bill due that month, otherwise what it owes. */
+export function cardOutstanding(plan, cardRef, mk) {
   const to = typeof cardRef === "string" ? ref(cardRef) : cardRef;
-  const mk = paymentMonth(plan, date);
-  if (!to || to.kind !== "card" || !mk || !plan.months[mk]) return 0;
+  if (!to || to.kind !== "card" || !isMonthKey(mk) || !plan.months[mk]) return 0;
   const card = computeMonth(plan, mk).cards.find((c) => c.o.id === to.id);
   if (!card) return 0;
   return card.bill && card.bill.left > 0.005 ? card.bill.left : Math.max(0, card.owed || 0);
@@ -49,9 +45,8 @@ export function cardOutstanding(plan, cardRef, date) {
 
 /** What a card payment will do: the bill it settles first, the rest paid ahead. */
 function cardPreview(plan, v) {
-  const to = ref(v.to), amount = numOr(v.amount);
-  if (!to || to.kind !== "card" || !(amount > 0) || !isDateISO(v.date)) return null;
-  const mk = paymentMonth(plan, v.date);
+  const to = ref(v.to), amount = numOr(v.amount), mk = v.month;
+  if (!to || to.kind !== "card" || !(amount > 0) || !isMonthKey(mk)) return null;
   if (!plan.months[mk]) return `It's in ${mLabel(mk)}, which isn't started yet — it starts when you save.`;
   const card = computeMonth(plan, mk).cards.find((c) => c.o.id === to.id);
   const bill = card && card.bill; // on the bank's side, or carried on the card when it has no bank
@@ -65,9 +60,9 @@ function cardPreview(plan, v) {
   return parts.join(" ");
 }
 
-/** Payments that money back can be for, around the month being viewed and the date. Option value: "<month>|<line key>". */
-function backOptions(plan, monthKey, date) {
-  const upTo = isDateISO(date) && monthOfDate(date) > monthKey ? monthOfDate(date) : monthKey;
+/** Payments that money back can be for, up to the month being viewed or the one picked. Option value: "<month>|<line key>". */
+function backOptions(plan, monthKey, month) {
+  const upTo = isMonthKey(month) && month > monthKey ? month : monthKey;
   return paidSpending(plan, upTo).map((l) => ({
     value: l.month + "|" + l.key, line: l, label: l.label,
     sub: mLabel(l.month) + " · " + viaLabel(plan, { kind: l.kind, id: l.id }) + (l.back ? " · " + fmt(l.back) + " already back" : ""),
@@ -90,8 +85,7 @@ const DESCRIPTION = {
 
 /**
  * Record money moving: cash out of a bank, a deposit, bank to bank, paying a card, money in from
- * outside, or money back for a payment. Settled as soon as it's saved, in the month its date counts in
- * for the account the money leaves (or, from outside, the one it goes into).
+ * outside, or money back for a payment. Settled as soon as it's saved, in the month picked for it.
  * onSave({kind, monthKey, from: {kind,id}|null, to: {kind,id}, amount, date, note})
  *  — kind "back" adds {forMonth, line}: the payment it's money back for.
  */
@@ -103,19 +97,20 @@ export function TransferModal({ plan, monthKey, initialKind = "cash", initialTo,
     if (c && c.bank) start.from = "bank|" + c.bank;
   }
   const form = useForm(
-    { kind: initialKind, ...start, amount: "", autoAmount: true, date: defaultDateIn(plan, monthKey), note: "", forLine: "", forText: "" },
+    { kind: initialKind, ...start, amount: "", autoAmount: true, month: monthKey, date: defaultDateFor(monthKey), note: "", forLine: "", forText: "" },
     (v) => ({
       from: FROM_OUTSIDE.has(v.kind) ? "" : !v.from ? "Choose where it comes from." : v.from === v.to ? "Pick two different accounts." : "",
       to: v.to ? "" : "Choose where it goes.",
-      forLine: v.kind === "back" && !backOptions(plan, monthKey, v.date).some((o) => o.value === v.forLine) ? "Choose the payment it's money back for." : "",
+      forLine: v.kind === "back" && !backOptions(plan, monthKey, v.month).some((o) => o.value === v.forLine) ? "Choose the payment it's money back for." : "",
       amount: validateAmount(v.amount, { positive: true }),
-      date: validateDate(v.date, { min: minDate, max: maxDate(), minLabel: mLabel(firstMonth(plan)) + " (when this plan starts)" }),
+      month: validateMonth(v.month),
+      date: validateDate(v.date, dateRule(plan)),
     }),
   );
   const v = form.values;
 
   // paying a card: fill in what's outstanding, until you type your own amount
-  const owing = v.kind === "card" ? cardOutstanding(plan, v.to, v.date) : 0;
+  const owing = v.kind === "card" ? cardOutstanding(plan, v.to, v.month) : 0;
   useEffect(() => {
     if (v.kind !== "card" || !v.autoAmount) return;
     const next = owing > 0.005 ? owing.toFixed(2) : "";
@@ -124,7 +119,7 @@ export function TransferModal({ plan, monthKey, initialKind = "cash", initialTo,
   const setKind = (k) => { form.set("kind", k); const d = defaults(plan, k); form.set("from", d.from); form.set("to", d.to); };
 
   // money back: what it's for, and back into the account that paid it
-  const forOptions = v.kind === "back" ? backOptions(plan, monthKey, v.date) : [];
+  const forOptions = v.kind === "back" ? backOptions(plan, monthKey, v.month) : [];
   const picked = forOptions.find((o) => o.value === v.forLine);
   const pickFor = (o) => form.setValues((vals) => ({ ...vals, forLine: o.value, forText: o.label, to: o.line.kind + "|" + o.line.id }));
 
@@ -142,9 +137,9 @@ export function TransferModal({ plan, monthKey, initialKind = "cash", initialTo,
 
   const save = form.guard((vals) => {
     const from = FROM_OUTSIDE.has(vals.kind) ? null : ref(vals.from), to = ref(vals.to);
-    const base = { kind: vals.kind, monthKey: entryMonth(plan, from || to, vals.date), from, to, amount: numOr(vals.amount), date: vals.date, note: vals.note.trim() };
+    const base = { kind: vals.kind, monthKey: vals.month, from, to, amount: numOr(vals.amount), date: vals.date, note: vals.note.trim() };
     if (vals.kind !== "back") return onSave(base);
-    const { line } = backOptions(plan, monthKey, vals.date).find((o) => o.value === vals.forLine);
+    const { line } = backOptions(plan, monthKey, vals.month).find((o) => o.value === vals.forLine);
     return onSave({ ...base, forMonth: line.month, line });
   });
   const preview = v.kind === "card" ? cardPreview(plan, v) : v.kind === "back" ? backPreview(picked, numOr(v.amount)) : null;
@@ -179,7 +174,9 @@ export function TransferModal({ plan, monthKey, initialKind = "cash", initialTo,
           { hint: ref(v.to)?.kind === "card" ? "A refund onto the card lowers its statement." : undefined })}
         <MoneyField form={form} label="Amount" onChange={(a) => form.setValues((vals) => (a === vals.amount ? vals : { ...vals, amount: a, autoAmount: false }))}
           hint={v.kind === "card" && owing > 0.005 ? (v.autoAmount ? `Outstanding: ${fmt(owing)}` : <>Outstanding {fmt(owing)} · <button type="button" className="linkish" onClick={() => form.set("autoAmount", true)}>use it</button></>) : undefined} />
-        <DateField form={form} label="Date" min={minDate} hint={countsIn(plan, ref(v.from) || ref(v.to), v.date)} />
+        <MonthField form={form} label="Month" choices={monthChoices(plan, { around: monthKey, keep: v.month })}
+          hint={v.kind === "back" ? statementHint(plan, ref(v.to), v.month) : undefined} />
+        <DateField form={form} label="Date" min={minDate} />
       </div>
       {preview && <div className="preview">{preview}</div>}
       <TextField form={form} name="note" label="Note"

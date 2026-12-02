@@ -55,34 +55,23 @@ export const addDays = (s, n) => {
   return `${t.getUTCFullYear()}-${pad2(t.getUTCMonth() + 1)}-${pad2(t.getUTCDate())}`;
 };
 
-/* ---------------- months that don't follow the calendar ----------------
-   A month can end on a `cutoff` day instead of the last of the month: a card's statement day, or the
-   day before the plan's month starts. It runs from the day after one cutoff to the next and is named
-   by the month holding most of its days: with a cutoff up to the 15th, the month it starts in
-   (9 Jun – 8 Jul is Jun); later, the month it ends in (26 May – 25 Jun is Jun). A cutoff past a month's
-   end falls on its last day. Cutoff 0 is the calendar month. */
+/* ---------------- months ----------------
+   Every month is a calendar month. What's in it is what was recorded in it: the month is picked when
+   a payment, transfer or income is recorded, whatever its date (the salary can come early, so spending
+   on 28 Nov can be December's). The date is kept as when it happened. */
 
-/** The month date `s` counts in, for months ending on day `cutoff`. */
-export function periodOf(s, cutoff = 0) {
-  const mk = monthOfDate(s);
-  if (!(cutoff >= 1)) return mk;
-  const upToCutoff = s <= dateInMonth(mk, cutoff);
-  if (cutoff <= 15) return upToCutoff ? prevM(mk) : mk;
-  return upToCutoff ? mk : nextM(mk);
-}
+/** First and last day of month `mk`. */
+export const monthRange = (mk) => ({ from: mk + "-01", to: dateInMonth(mk, 31) });
 
-/** First and last day of month `mk`, for months ending on day `cutoff`. */
-export function periodRange(mk, cutoff = 0) {
-  if (!(cutoff >= 1)) return { from: mk + "-01", to: dateInMonth(mk, 31) };
-  const ends = cutoff <= 15 ? nextM(mk) : mk;
-  return { from: addDays(dateInMonth(prevM(ends), cutoff), 1), to: dateInMonth(ends, cutoff) };
-}
+/**
+ * A date to start a form on, for something recorded in month `mk`: today when that's this month or the
+ * one either side of it (spending before the salary is often next month's), otherwise the month's 1st.
+ */
+export const defaultDateFor = (mk, today = todayISO()) => (Math.abs(mDiff(monthOfDate(today), mk)) <= 1 ? today : mk + "-01");
 
-/** The date in month `mk` that falls on day-of-month `day` (a due day), for months ending on day `cutoff`. */
-export function dateInPeriod(mk, cutoff, day) {
-  const { from, to } = periodRange(mk, cutoff);
-  const a = dateInMonth(monthOfDate(from), day);
-  if (a >= from && a <= to) return a;
-  const b = dateInMonth(monthOfDate(to), day);
-  return b <= to ? b : to;
+/** Months `from` to `to`, oldest first (empty when `to` is before `from`). */
+export function monthsBetween(from, to) {
+  const out = [];
+  for (let k = from; k <= to; k = nextM(k)) out.push(k);
+  return out;
 }

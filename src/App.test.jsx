@@ -91,14 +91,16 @@ describe("App", () => {
     expect(await screen.findByText(/“Doctor” removed from/)).toBeTruthy();
     expect(screen.queryByLabelText("Doctor planned")).toBeNull();
 
-    // future-dated one-time payment lands in next month with its date
+    // a one-time payment scheduled in next month: picked as its month, with its date
     const now = new Date();
     const nextMonth = new Date(now.getFullYear(), now.getMonth() + 1, 15);
-    const iso = `${nextMonth.getFullYear()}-${String(nextMonth.getMonth() + 1).padStart(2, "0")}-15`;
+    const nextKey = `${nextMonth.getFullYear()}-${String(nextMonth.getMonth() + 1).padStart(2, "0")}`;
+    const iso = nextKey + "-15";
     await user.click(screen.getByRole("button", { name: "Record payment" }));
     dlg = await screen.findByRole("dialog", { name: "Record payment" });
     await user.type(within(dlg).getByRole("combobox", { name: "What for" }), "Dentist");
     await user.type(within(dlg).getByLabelText("Amount"), "8000");
+    await user.selectOptions(within(dlg).getByLabelText("Month"), nextKey);
     const dateInput = within(dlg).getByLabelText("Date");
     await user.clear(dateInput);
     await user.type(dateInput, iso);

@@ -1,12 +1,12 @@
 import React from "react";
 import { Button, Field, FormModal, MoneyInput, RemoveButton, Select } from "../../components/ui";
 import { useForm } from "../../hooks/useForm";
-import { N, PAY_DAYS, addDays, dayOfDate, defaultDateIn, dueDateIn, firstMonth, fmt, instType, mShort, monthFor, monthOfDate, numOr, ordinal, uid } from "../../domain";
-import { validateAmount, validateDate, validateName } from "../../lib/validation";
+import { N, PAY_DAYS, addDays, dateInMonth, dayMonthLabel, firstMonth, fmt, instType, mShort, nextM, numOr, ordinal, uid } from "../../domain";
+import { validateAmount, validateDay, validateMonth, validateName } from "../../lib/validation";
 import { bankInfo, cardLogoIds, networkInfo } from "../../lib/banks";
 import {
-  AlsoPaidWithField, BankField, CountField, DateField, InstallmentFields, LogoField, MoneyField, NameField, PaidHowField, PaymentMethodField, TextField,
-  decodeAlso, decodeVia, defaultVia, encodeVia, maxDate, minDateFor,
+  AlsoPaidWithField, BankField, CountField, InstallmentFields, LogoField, MoneyField, MonthField, NameField, PaidHowField, PaymentMethodField, TextField,
+  decodeAlso, decodeVia, defaultVia, encodeVia, monthChoices,
 } from "./fields";
 
 /* Add / edit dialogs for every plan collection.
@@ -56,13 +56,11 @@ export function WalletModal({ plan, item, onSave, onClose, onDelete }) {
 }
 
 /* ---------------- card ---------------- */
-/** "Pay by the 10th of the next month" — from a statement day and the days to pay. */
+/** "June's charges are on the 20 Jun statement; pay by 11 Jul" — from a statement day and the days to pay (see cardCycleDates). */
 const payByHint = (v) => {
   const S = Math.min(31, Math.round(numOr(v.statementDay))), n = numOr(v.payDays) >= 1 ? Math.round(numOr(v.payDays)) : PAY_DAYS;
-  const due = addDays("2026-01-" + String(Math.min(S, 31)).padStart(2, "0"), n); // a 31-day month as the example
-  const later = monthOfDate(due) === "2026-01" ? "same month" : "next month";
-  const span = S <= 15 ? `${S + 1} Jun – ${S} Jul is the Jun statement` : S === 31 ? "each calendar month is its own statement" : `${S + 1} May – ${S} Jun is the Jun statement`;
-  return `Leave empty for ${PAY_DAYS}. Statement on the ${ordinal(S)} → ${span}; pay by about the ${ordinal(dayOfDate(due))} of the ${later}. Installments go on their own month's statement.`;
+  const JUN = "2026-06", statement = dateInMonth(S <= 15 ? nextM(JUN) : JUN, S);
+  return `Leave empty for ${PAY_DAYS}. June's charges are on the ${dayMonthLabel(statement)} statement; pay by ${dayMonthLabel(addDays(statement, n))}.`;
 };
 export function CardModal({ plan, item, onSave, onClose, onDelete }) {
   const form = useForm(
@@ -99,7 +97,7 @@ export function CardModal({ plan, item, onSave, onClose, onDelete }) {
           : "The bill is kept on the card and paid from whichever bank you choose — but no bank's balance plans for it ahead."} />
       <div className="form-grid">
         <MoneyField form={form} name="limit" label="Credit limit" hint="Optional — shows what's still available." />
-        <CountField form={form} name="statementDay" label="Statement date (day of month)" hint="Optional — charges after it go on the next statement, and count in that statement's month." />
+        <CountField form={form} name="statementDay" label="Statement date (day of month)" hint="Optional — when the statement is made. Each month's charges go on that month's statement." />
         {numOr(form.values.statementDay) >= 1
           ? <CountField form={form} name="payDays" label="Days to pay after the statement" placeholder={String(PAY_DAYS)} hint={payByHint(form.values)} />
           : <CountField form={form} name="dueDay" label="Pay by (day of month)" hint="Optional — e.g. 25 for the 25th. Set a statement date instead to work it out." />}
@@ -169,11 +167,11 @@ export function RecurringModal({ plan, item, startMonth, onSave, onClose, onDele
     {
       name: str(item?.name), amount: str(item?.amount ?? ""), flow: item?.flow || "out", budget: item?.budget ? "budget" : "one", via: item ? encodeVia(item.via) : defaultVia(plan), to: item?.to || "",
       also: (item?.also || []).map(encodeVia),
-      date: item?.startMonth ? dueDateIn(plan, item.startMonth, item.via, item.day) : item ? "" : defaultDateIn(plan, startMonth || firstMonth(plan)),
+      month: item ? item.startMonth || "" : startMonth || "", day: str(item?.day ?? ""),
     },
     (v) => ({
       name: validateName(v.name), amount: validateAmount(v.amount), via: v.via ? "" : "Choose how it's paid.",
-      date: validateDate(v.date, { required: false, min: minDateFor(plan), max: maxDate(), minLabel: "the plan's first month" }),
+      day: validateDay(v.day, "Due day"),
       to: v.flow === "move" && !v.to ? "Choose the bank it moves into." : v.flow === "move" && v.via === "bank|" + v.to ? "Pick a different bank." : "",
     }),
   );
@@ -183,11 +181,12 @@ export function RecurringModal({ plan, item, startMonth, onSave, onClose, onDele
     if (v.flow === "out" && v.budget === "budget") next.budget = true; else delete next.budget;
     const also = next.budget ? decodeAlso(v.also, v.via) : [];
     if (also.length) next.also = also; else delete next.also;
-    if (v.date) { next.startMonth = monthFor(plan, next.via, v.date); next.day = dayOfDate(v.date); } else { delete next.startMonth; delete next.day; }
+    if (v.month) next.startMonth = v.month; else delete next.startMonth;
+    if (numOr(v.day) >= 1) next.day = Math.round(numOr(v.day)); else delete next.day;
     return onSave(next);
   });
   return (
-    <FormModal title={titleFor(item, "monthly item")} description="Repeats every month from its first payment (or every month, if no date is set)."
+    <FormModal title={titleFor(item, "monthly item")} description="Repeats every month from the month it starts in (or every month, if it has none)."
       submitLabel={item ? "Save" : "Add item"} onSubmit={save} onClose={onClose} onDelete={onDelete}>
       <NameField form={form} placeholder="e.g. Electricity" />
       <div className="form-grid">
@@ -202,7 +201,8 @@ export function RecurringModal({ plan, item, startMonth, onSave, onClose, onDele
         {form.values.flow === "out" && <PaidHowField form={form} />}
         <PaymentMethodField plan={plan} form={form} label={form.values.flow === "in" ? "Received into" : form.values.flow === "move" ? "Move from" : "Pay with"} />
         {form.values.flow === "move" && <BankField plan={plan} form={form} name="to" label="Move into" />}
-        <DateField form={form} label="First payment" min={minDateFor(plan)} hint="Its day is used as the due day. Leave empty to include every month." />
+        <MonthField form={form} label="Starts in" none="Every month" choices={monthChoices(plan, { around: startMonth, keep: form.values.month })} />
+        <CountField form={form} name="day" label="Due day" placeholder="optional" hint="Day of the month it's due." />
       </div>
       {form.values.flow === "out" && form.values.budget === "budget" && <AlsoPaidWithField plan={plan} form={form} primary={form.values.via} />}
     </FormModal>
@@ -222,7 +222,8 @@ export const installmentDefaults = (plan, startMonth, item) => ({
   monthly: item?.mode === "term" && N(item.total) > 0 && N(item.months) > 0 ? (Math.round((item.total / item.months) * 100) / 100).toFixed(2) : str(item?.monthly ?? ""),
   lead: "total",
   prepaid: str(item?.prepaid ?? ""),
-  date: item?.startMonth ? dueDateIn(plan, item.startMonth, item.via, item.day) : defaultDateIn(plan, startMonth || firstMonth(plan)),
+  month: item?.startMonth || startMonth || firstMonth(plan), // the month of its first payment
+  day: str(item?.day ?? ""),
   via: item ? encodeVia(item.via) : defaultVia(plan),
   auto: item?.auto ? "auto" : "manual",
 });
@@ -233,14 +234,15 @@ export const validateInstallment = (v, _plan) => ({
   months: v.mode === "term" ? validateAmount(v.months, { positive: true, integer: true, max: 600, label: "Months" }) : "",
   monthly: v.mode === "open" ? validateAmount(v.monthly, { positive: true, label: "Monthly amount" }) : "",
   prepaid: v.mode === "open" ? validateAmount(v.prepaid, { required: false, label: "Already paid" }) || (numOr(v.prepaid) >= numOr(v.total) && numOr(v.total) > 0 ? "Already paid must be less than the total." : "") : "",
-  date: validateDate(v.date, { max: maxDate() }), // may be before the plan: earlier months count as paid
+  month: validateMonth(v.month), // may be before the plan: earlier months count as paid
+  day: validateDay(v.day, "Due day"),
   via: v.via ? "" : "Choose how it's paid.",
 });
 
-/** The installment a form describes: it starts in the month its first payment counts in for the account it's paid from. */
-export const installmentFromForm = (plan, v, item) => {
-  const via = decodeVia(v.via);
-  const base = { ...(item || { id: uid("i") }), name: v.name.trim(), mode: v.mode, total: numOr(v.total), startMonth: monthFor(plan, via, v.date), day: dayOfDate(v.date), via };
+/** The installment a form describes: it starts in the month picked for its first payment. */
+export const installmentFromForm = (_plan, v, item) => {
+  const base = { ...(item || { id: uid("i") }), name: v.name.trim(), mode: v.mode, total: numOr(v.total), startMonth: v.month, via: decodeVia(v.via) };
+  if (numOr(v.day) >= 1) base.day = Math.round(numOr(v.day)); else delete base.day;
   if (v.mode === "term") { base.months = Math.round(numOr(v.months, 1)); delete base.monthly; delete base.prepaid; }
   else { base.monthly = numOr(v.monthly); base.prepaid = numOr(v.prepaid); delete base.months; }
   if (v.auto === "auto") base.auto = true; else delete base.auto;

@@ -42,6 +42,9 @@ export const validateAmount = (raw, { required = true, positive = false, integer
 
 export const validateMonth = (v) => (/^\d{4}-(0[1-9]|1[0-2])$/.test(String(v)) ? "" : "Choose a month.");
 
+/** An optional day of the month, 1–31. */
+export const validateDay = (v, label = "Day") => validateAmount(v, { required: false, positive: true, integer: true, max: 31, label });
+
 const isRealDate = (s) => {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(s));
   if (!m) return false;

@@ -1,8 +1,8 @@
 import React from "react";
 import { Field, MoneyInput, Select, TextInput } from "../../components/ui";
 import {
-  INSTALLMENT_TYPES, entryMonth, firstMonth, fmt, instType, isDateISO, mDiff, mLabel, mShort, monthFor, monthOfDate, monthRange, monthStartDay, numOr,
-  ordinal, statementName, stmtDay, todayISO,
+  INSTALLMENT_TYPES, MONTH_NAMES, currentMonthKey, dayMonthLabel, firstMonth, fmt, instType, isMonthKey, mDiff, mLabel, mShort, mkey, monthsBetween,
+  nextM, numOr, pm, prevM, statementName, stmtDay, todayISO,
 } from "../../domain";
 import { BANKS, NETWORKS, NO_LOGO, bankInfo, guessBank, guessNetwork, networkInfo } from "../../lib/banks";
 
@@ -46,23 +46,76 @@ export function CountField({ form, name, label, hint, placeholder = "", classNam
 /** Furthest ahead an expense can be scheduled. */
 export const maxDate = () => { const d = new Date(); d.setFullYear(d.getFullYear() + 5); return todayISO(d); };
 
-/** Earliest allowed date: the start of the plan's first month (balances start there), or its 1st if that's earlier. */
-export const minDateFor = (plan) => {
-  const first = firstMonth(plan), from = monthRange(plan, first).from;
-  return from < first + "-01" ? from : first + "-01";
+/**
+ * Earliest date a payment can have: the 1st of the month before the plan's first month. The date
+ * doesn't decide the month (that's picked), so spending just before the plan started can still be
+ * in its first month.
+ */
+export const minDateFor = (plan) => prevM(firstMonth(plan)) + "-01";
+
+/** The date rule for a payment, transfer or income: from minDateFor up to five years ahead. */
+export const dateRule = (plan) => {
+  const min = minDateFor(plan);
+  return { min, max: maxDate(), minLabel: dayMonthLabel(min) + " " + min.slice(0, 4) };
 };
 
 /**
- * Which month a dated payment from `ref` is recorded in, as a field hint — with the reason when it isn't
- * the date's own month: the card statement it's on, or the plan's month start.
+ * Months something can be recorded in: the plan's first month (or `from`) through a year past the
+ * latest of its last month, `around` and this month. `keep` is always among them.
  */
-export function countsIn(plan, ref, date) {
-  if (!isDateISO(date)) return undefined;
-  const mk = entryMonth(plan, ref, date);
-  const card = ref && ref.kind === "card" && plan.cards.find((c) => c.id === ref.id);
-  if (stmtDay(card)) return `On the ${statementName(monthFor(plan, ref, date))}, so it counts in ${mLabel(mk)}.`;
-  if (mk !== monthOfDate(date)) return `Your months start on the ${ordinal(monthStartDay(plan))}, so it counts in ${mLabel(mk)}.`;
-  return `Counts in ${mLabel(mk)}.`;
+export function monthChoices(plan, { around, from = firstMonth(plan), keep } = {}) {
+  const ends = [Object.keys(plan.months).sort().at(-1), around, currentMonthKey()].filter(isMonthKey).sort();
+  let to = ends[ends.length - 1];
+  for (let i = 0; i < 12; i++) to = nextM(to);
+  const list = monthsBetween(from, to);
+  if (isMonthKey(keep) && !list.includes(keep)) return [...list, keep].sort();
+  return list;
+}
+
+/** For something on a card with statements: the statement month `mk` puts it on. */
+export function statementHint(plan, via, mk) {
+  const card = via && via.kind === "card" && isMonthKey(mk) && plan.cards.find((c) => c.id === via.id);
+  return stmtDay(card) ? `Goes on the card's ${statementName(mk)}.` : undefined;
+}
+
+/**
+ * Which month something is in: picked from a list, never worked out from a date. Value "YYYY-MM".
+ * `none` adds a first choice with the value "" (e.g. "Every month" for an item with no start).
+ */
+export function MonthField({ form, name = "month", label = "Month", hint, choices, none }) {
+  const now = currentMonthKey();
+  return (
+    <Field label={label} hint={hint} error={form.errors[name]}>
+      <Select value={form.values[name] ?? ""} onChange={form.set(name)}>
+        {none && <option value="">{none}</option>}
+        {choices.map((k) => <option key={k} value={k}>{mLabel(k)}{k === now ? " (this month)" : ""}</option>)}
+      </Select>
+    </Field>
+  );
+}
+
+/** A month far from now, as a month and a year (an installment that started years ago). Value "YYYY-MM". */
+export function MonthYearField({ form, name = "month", label, hint, years = 30 }) {
+  const value = form.values[name];
+  const { y, m } = isMonthKey(value) ? pm(value) : pm(currentMonthKey());
+  const thisYear = pm(currentMonthKey()).y;
+  const from = Math.min(y, thisYear - years), to = Math.max(y, thisYear + 5);
+  const yearList = Array.from({ length: to - from + 1 }, (_, i) => to - i); // newest first
+  const error = form.errors[name];
+  return (
+    <fieldset className={"mfield" + (error ? " has-err" : "")}>
+      <legend>{label}</legend>
+      <div className="mfield-r">
+        <Select aria-label={label + ": month"} value={String(m)} onChange={(e) => form.set(name, mkey(y, +e.target.value))}>
+          {MONTH_NAMES.map((n, i) => <option key={n} value={String(i + 1)}>{n}</option>)}
+        </Select>
+        <Select aria-label={label + ": year"} value={String(y)} onChange={(e) => form.set(name, mkey(+e.target.value, m))}>
+          {yearList.map((n) => <option key={n} value={String(n)}>{n}</option>)}
+        </Select>
+      </div>
+      {error ? <p className="field-err">{error}</p> : hint ? <p className="field-hint">{hint}</p> : null}
+    </fieldset>
+  );
 }
 
 export function DateField({ form, name = "date", label = "Date", hint, min, max = maxDate() }) {
@@ -107,7 +160,7 @@ export function LogoField({ form, name, label, networks = false }) {
  * Payment method: straight from a bank, from a cash pot, or on a card. Value is "kind|id".
  * `preferred` ("kind|id" list): accounts offered first, in their own group (a budget's accounts).
  */
-export function PaymentMethodField({ plan, form, name = "via", label = "Pay with", preferred, preferredLabel = "Usually" }) {
+export function PaymentMethodField({ plan, form, name = "via", label = "Pay with", preferred, preferredLabel = "Usually", hint }) {
   const empty = plan.banks.length + plan.wallets.length + plan.cards.length === 0;
   const groups = [
     { label: "Direct from bank", kind: "bank", items: plan.banks },
@@ -118,7 +171,7 @@ export function PaymentMethodField({ plan, form, name = "via", label = "Pay with
   const first = (preferred || []).map((v) => all.find((a) => a.value === v)).filter(Boolean);
   const isFirst = (v) => first.some((a) => a.value === v);
   return (
-    <Field label={label} error={form.errors[name]} hint={empty ? "Add a bank, cash pot or card in Setup first." : undefined}>
+    <Field label={label} error={form.errors[name]} hint={empty ? "Add a bank, cash pot or card in Setup first." : hint}>
       <Select value={form.values[name] || ""} onChange={form.set(name)}>
         {!form.values[name] && <option value="">Choose how it's paid…</option>}
         {first.length > 0 && <optgroup label={preferredLabel}>{first.map((a) => <option key={a.value} value={a.value}>{a.name} ({a.kind === "Direct from bank" ? "bank" : a.kind.toLowerCase()})</option>)}</optgroup>}
@@ -201,9 +254,9 @@ export function PaidHowField({ form, name = "budget" }) {
  * How an installment that started before the plan's first month will show:
  * the payments before it count as already paid, and it carries on from there.
  */
-function startedBefore(plan, v, planStart) {
-  if (!planStart || !isDateISO(v.date)) return null;
-  const before = mDiff(monthFor(plan, decodeVia(v.via), v.date), planStart); // months already paid before the plan starts
+function startedBefore(v, planStart) {
+  if (!planStart || !isMonthKey(v.month)) return null;
+  const before = mDiff(v.month, planStart); // months already paid before the plan starts
   if (before <= 0) return null;
   const total = numOr(v.total), first = mShort(planStart), from = mLabel(planStart);
   if (v.mode === "term") {
@@ -226,7 +279,7 @@ function startedBefore(plan, v, planStart) {
 export function InstallmentFields({ form, plan }) {
   const v = form.values;
   const planStart = firstMonth(plan);
-  const from = isDateISO(v.date) ? monthFor(plan, decodeVia(v.via), v.date) : null; // the month of its first payment
+  const from = isMonthKey(v.month) ? v.month : null; // the month of its first payment
   const total = numOr(v.total), prepaid = numOr(v.prepaid);
   const preview = v.mode === "term"
     ? numOr(v.months) >= 1 && total > 0 && `${fmt(total / Math.round(numOr(v.months)))} a month for ${Math.round(numOr(v.months))} months`
@@ -270,7 +323,9 @@ export function InstallmentFields({ form, plan }) {
         <MoneyField form={form} name="monthly" label="Pay each month" onChange={setTerm("monthly")}
           hint={v.mode === "term" ? (v.lead === "monthly" ? undefined : "Or type it here — the total follows.") : undefined} />
         {v.mode === "open" && <MoneyField form={form} name="prepaid" label="Already paid" hint="Down payment, if any" />}
-        <DateField form={form} label="First payment" hint="Can be before this plan started." />
+        <MonthYearField form={form} label="First payment" hint="Can be before this plan started." />
+        <CountField form={form} name="day" label="Due day" placeholder="optional"
+          hint={v.auto === "auto" ? "Day of the month it's deducted." : "Day of the month it's due."} />
         <Field label="Each month" hint={v.auto === "auto" ? "Marked paid on its due day. Untick it if a deduction fails." : "Tick it off in the month when you pay."}>
           <Select value={v.auto || "manual"} onChange={form.set("auto")}>
             <option value="manual">I pay it myself</option>
@@ -279,7 +334,7 @@ export function InstallmentFields({ form, plan }) {
         </Field>
       </div>
       {preview && <div className="preview">≈ <b>{preview}</b>{from ? ", from " + mLabel(from) : ""}.</div>}
-      {startedBefore(plan, v, planStart) && <div className="preview">{startedBefore(plan, v, planStart)}</div>}
+      {startedBefore(v, planStart) && <div className="preview">{startedBefore(v, planStart)}</div>}
     </>
   );
 }

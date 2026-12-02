@@ -271,6 +271,11 @@
 .alogo.lg .alogo-net{width:28px;height:18px;right:-8px;bottom:-6px;border-radius:5px}
 
 /* accounts a budget is also paid with (toggle chips) */
+/* a month as a month and a year */
+.mfield{border:0;padding:0;margin:0 0 14px;min-width:0}
+.mfield legend{font-size:12px;font-weight:600;color:var(--ink2);padding:0;margin-bottom:5px}
+.mfield-r{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.mfield .field-hint,.mfield .field-err{margin-top:5px}
 .vchips-f{border:0;padding:0;margin:0 0 14px;min-width:0}
 .vchips-f legend{font-size:12px;font-weight:600;color:var(--ink2);padding:0;margin-bottom:6px}
 .vchips-f legend .mut{font-weight:400}
@@ -286,8 +291,3 @@
 .dlg-left{margin-right:auto}
 @media(max-width:560px){.dlg .f .dlg-left{flex:1 1 100%;margin-right:0}}
 /* month dates dialog: the months around it */
-.mdates div{display:flex;justify-content:space-between;gap:10px;padding:2px 0}
-.mdates div span{color:var(--mute)}
-.mdates div.on{font-weight:600;color:var(--ink)}
-.mdates div.on span{color:var(--ink)}
-.mdates p{margin:6px 0 0;font-size:12px}

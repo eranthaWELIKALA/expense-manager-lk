@@ -3,9 +3,8 @@
    Everything is read off the month's lines (ledger.js), so it always agrees with the balances. */
 
 import { N } from "./format";
-import { lines, statementName, val } from "./ledger";
-import { isDateISO, mDiff, prevM, todayISO } from "./months";
-import { monthFor, monthRange, stmtDay } from "./periods";
+import { lines, statementName, stmtDay, val } from "./ledger";
+import { isDateISO, mDiff, monthRange, prevM, todayISO } from "./months";
 
 const viaKey = (v) => v.kind + "|" + v.id;
 const sameVia = (a, b) => a.kind === b.kind && a.id === b.id;
@@ -49,16 +48,16 @@ export function moneyBackFor(d, mk, key) {
  */
 function paymentsOf(d, mk, l) {
   const own = { kind: l.kind, id: l.id };
-  /** The statement a dated card payment is on, when the card has statements. */
-  const statementOf = (via, date) => {
-    const card = via.kind === "card" && date && (d.cards || []).find((c) => c.id === via.id);
-    return stmtDay(card) ? statementName(monthFor(d, via, date)) : null;
+  /** The statement a card payment is on, when the card has statements: this month's. */
+  const statementOf = (via) => {
+    const card = via.kind === "card" && (d.cards || []).find((c) => c.id === via.id);
+    return stmtDay(card) ? statementName(mk) : null;
   };
   if (Array.isArray(l.payments) && l.payments.length) {
     const list = l.payments.map((p, i) => {
       const via = p.via && p.via.kind && p.via.id ? { kind: p.via.kind, id: p.via.id } : own;
       const date = isDateISO(p.date) ? p.date : null;
-      return { id: p.id, amount: N(p.amount), date, note: p.note || null, via, statement: statementOf(via, date), i };
+      return { id: p.id, amount: N(p.amount), date, note: p.note || null, via, statement: statementOf(via), i };
     });
     // by date; undated ones keep the order they were recorded in, after the dated ones
     list.sort((a, b) => (a.date && b.date ? a.date.localeCompare(b.date) || a.i - b.i : a.date ? -1 : b.date ? 1 : a.i - b.i));
@@ -67,7 +66,7 @@ function paymentsOf(d, mk, l) {
   if (!l.done || !(val(l) > 0.005)) return [];
   const ov = ((d.months[mk] || {}).ov || {})[l.key] || {};
   const date = isDateISO(ov.paidOn) ? ov.paidOn : l.date || null;
-  return [{ id: null, amount: val(l), date, note: null, via: own, statement: statementOf(own, date), whole: true }];
+  return [{ id: null, amount: val(l), date, note: null, via: own, statement: statementOf(own), whole: true }];
 }
 
 /** Spent against line `key` in each of the `count` months up to `mk` that the plan covers. */
@@ -97,7 +96,7 @@ export function paymentSummary(d, mk, line, today = todayISO()) {
     if (!totals.has(k)) totals.set(k, { via: p.via, amount: 0 });
     totals.get(k).amount += p.amount;
   }
-  const range = monthRange(d, mk, line.budget ? null : via[0]); // a budget runs over the plan's month, a bill over its account's
+  const range = monthRange(mk);
   const { status, daysLeft } = timing(range, today);
   const left = Math.max(0, plan - spent);
   const back = moneyBackFor(d, mk, line.key);
@@ -121,13 +120,13 @@ export function budgetView(d, mk, { today = todayISO(), history = true } = {}) {
   }));
   const parts = ls.filter((l) => !l.budget && l.portions).map((l) => paymentSummary(d, mk, l, today));
   const total = (f) => budgets.reduce((s, b) => s + f(b), 0);
-  const range = monthRange(d, mk);
+  const range = monthRange(mk);
   return {
     month: mk, budgets, parts, range,
     totals: {
       plan: total((b) => b.plan), spent: total((b) => b.spent), left: total((b) => b.left),
       over: budgets.filter((b) => b.over).length, payments: total((b) => b.payments.length),
-      ...timing(range, today), // the plan's month, for the page as a whole
+      ...timing(range, today), // the month, for the page as a whole
     },
   };
 }

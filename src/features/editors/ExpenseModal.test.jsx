@@ -81,11 +81,14 @@ describe("NewExpenseModal — installment", () => {
     fireEvent.change(screen.getByLabelText("What for"), { target: { value: "Phone" } });
     fireEvent.change(screen.getByLabelText("Total price"), { target: { value: "120000" } });
     fireEvent.change(screen.getByLabelText("Months"), { target: { value: "12" } });
-    fireEvent.change(screen.getByLabelText("First payment"), { target: { value: "2026-01-10" } });
+    expect(screen.getByLabelText("First payment: month").value).toBe("8"); // the month on screen
+    fireEvent.change(screen.getByLabelText("First payment: month"), { target: { value: "1" } });
+    fireEvent.change(screen.getByLabelText("Due day"), { target: { value: "10" } });
     expect(screen.getByText(/7 payments already made, so Aug 26 is payment 8 of 12/)).toBeTruthy();
+    expect(screen.getByText("First payment in Jan 2026 on the 10th, then monthly.")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Add installment" }));
     await vi.waitFor(() => expect(onSave).toHaveBeenCalled());
-    expect(onSave.mock.calls[0][0]).toMatchObject({ type: "installment", item: { name: "Phone", startMonth: "2026-01", months: 12 } });
+    expect(onSave.mock.calls[0][0]).toMatchObject({ type: "installment", item: { name: "Phone", startMonth: "2026-01", day: 10, months: 12 } });
   });
 
   it("takes the monthly amount or the total — the other follows", async () => {
@@ -107,17 +110,18 @@ describe("NewExpenseModal — installment", () => {
   });
 });
 
-describe("RecordPaymentModal — the month a payment counts in", () => {
-  /* Months start on the 5th; Amex has a statement on the 20th. */
-  const shifted = {
-    ...plan, monthStart: 5, active: "2026-09",
+describe("RecordPaymentModal — the month a payment is in", () => {
+  /* Amex has a statement on the 20th. */
+  const twoMonths = {
+    ...plan, active: "2026-09",
     wallets: [{ id: "w1", name: "Cash", from: "b1", amount: 0 }],
     cards: [{ id: "c1", name: "Visa", bank: "b1" }, { id: "c2", name: "Amex", bank: "b1", statementDay: 20 }],
     months: { "2026-08": blankMonth(), "2026-09": blankMonth() },
   };
-  const record = (name, via, date) => {
+  const record = (name, via, date, month) => {
     const onSave = vi.fn();
-    render(<RecordPaymentModal plan={shifted} monthKey="2026-09" onSave={onSave} onClose={() => {}} />);
+    render(<RecordPaymentModal plan={twoMonths} monthKey="2026-09" onSave={onSave} onClose={() => {}} />);
+    if (month) fireEvent.change(screen.getByLabelText("Month"), { target: { value: month } });
     fireEvent.change(screen.getByLabelText("Date"), { target: { value: date } });
     fireEvent.change(screen.getByLabelText("Paid with"), { target: { value: via } });
     fireEvent.change(screen.getByRole("combobox", { name: "What for" }), { target: { value: name } });
@@ -125,32 +129,75 @@ describe("RecordPaymentModal — the month a payment counts in", () => {
     return onSave;
   };
 
-  it("cash spent before the month starts counts in the month before", async () => {
-    const onSave = record("Bread", "cash|w1", "2026-09-03");
-    expect(screen.getByText("Your months start on the 5th, so it counts in Aug 2026.")).toBeTruthy();
+  it("starts on the month on screen, and records in it whatever the date", async () => {
+    const onSave = record("Bread", "cash|w1", "2026-08-28"); // the salary came early: September's spending
+    expect(screen.getByLabelText("Month").value).toBe("2026-09");
     fireEvent.click(screen.getByRole("button", { name: "Record payment" }));
     await vi.waitFor(() => expect(onSave).toHaveBeenCalled());
-    expect(onSave.mock.calls[0][0]).toMatchObject({ type: "once", monthKey: "2026-08", item: { kind: "cash", date: "2026-09-03" } });
+    expect(onSave.mock.calls[0][0]).toMatchObject({ type: "once", monthKey: "2026-09", item: { kind: "cash", date: "2026-08-28" } });
   });
 
-  it("a card charge counts in the month of its statement", async () => {
+  it("records in the month you pick", async () => {
+    const onSave = record("Bread", "cash|w1", "2026-09-03", "2026-08");
+    expect(screen.getByText("Records a new one-time payment in Aug 2026.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Record payment" }));
+    await vi.waitFor(() => expect(onSave).toHaveBeenCalled());
+    expect(onSave.mock.calls[0][0]).toMatchObject({ type: "once", monthKey: "2026-08", item: { date: "2026-09-03" } });
+  });
+
+  it("a card charge goes on the statement of the month you pick", async () => {
     const onSave = record("Shoes", "card|c2", "2026-08-25");
-    expect(screen.getByText("On the Sep statement, so it counts in Sep 2026.")).toBeTruthy();
+    expect(screen.getByText("Goes on the card's Sep statement.")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Month"), { target: { value: "2026-08" } });
+    expect(screen.getByText("Goes on the card's Aug statement.")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Record payment" }));
     await vi.waitFor(() => expect(onSave).toHaveBeenCalled());
-    expect(onSave.mock.calls[0][0]).toMatchObject({ type: "once", monthKey: "2026-09" });
+    expect(onSave.mock.calls[0][0]).toMatchObject({ type: "once", monthKey: "2026-08" });
   });
 
-  it("finds the bill of the month the date counts in", async () => {
+  it("finds the bills of the month you pick", async () => {
     const onSave = vi.fn();
-    render(<RecordPaymentModal plan={shifted} monthKey="2026-09" onSave={onSave} onClose={() => {}} />);
-    fireEvent.change(screen.getByLabelText("Date"), { target: { value: "2026-09-03" } });
+    render(<RecordPaymentModal plan={twoMonths} monthKey="2026-09" onSave={onSave} onClose={() => {}} />);
+    fireEvent.change(screen.getByLabelText("Month"), { target: { value: "2026-08" } });
     const box = screen.getByRole("combobox", { name: "What for" });
     fireEvent.change(box, { target: { value: "rent" } });
     fireEvent.keyDown(box, { key: "Enter" });
     fireEvent.click(screen.getByRole("button", { name: "Mark paid" }));
     await vi.waitFor(() => expect(onSave).toHaveBeenCalled());
     expect(onSave.mock.calls[0][0]).toMatchObject({ type: "pay", monthKey: "2026-08", line: { key: "t:t1" } });
+  });
+
+  it("offers every month from the plan's first", () => {
+    render(<RecordPaymentModal plan={twoMonths} monthKey="2026-09" onSave={() => {}} onClose={() => {}} />);
+    const months = [...screen.getByLabelText("Month").querySelectorAll("option")].map((o) => o.value);
+    expect(months.slice(0, 3)).toEqual(["2026-08", "2026-09", "2026-10"]);
+  });
+});
+
+describe("NewExpenseModal — the month it starts in", () => {
+  it("a monthly bill starts in the month you pick, due on the day you give", async () => {
+    const onSave = vi.fn();
+    render(<NewExpenseModal plan={plan} monthKey="2026-08" onSave={onSave} onClose={() => {}} />);
+    fireEvent.change(screen.getByLabelText("What for"), { target: { value: "Electricity" } });
+    fireEvent.change(screen.getByLabelText("Amount each month"), { target: { value: "9000" } });
+    expect(screen.getByLabelText("Starts in").value).toBe("2026-08");
+    fireEvent.change(screen.getByLabelText("Starts in"), { target: { value: "2026-09" } });
+    fireEvent.change(screen.getByLabelText("Due day"), { target: { value: "20" } });
+    expect(screen.getByText("Every month from Sep 2026, due on the 20th. Earlier months aren't changed.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Add expense" }));
+    await vi.waitFor(() => expect(onSave).toHaveBeenCalled());
+    expect(onSave.mock.calls[0][0]).toMatchObject({ type: "monthly", item: { name: "Electricity", amount: 9000, startMonth: "2026-09", day: 20 } });
+  });
+
+  it("a what-if goes in the month you pick", async () => {
+    const onSave = vi.fn();
+    render(<NewExpenseModal plan={plan} monthKey="2026-08" initialType="maybe" onSave={onSave} onClose={() => {}} />);
+    fireEvent.change(screen.getByLabelText("What for"), { target: { value: "Phone" } });
+    fireEvent.change(screen.getByLabelText("Amount"), { target: { value: "90000" } });
+    fireEvent.change(screen.getByLabelText("Month"), { target: { value: "2026-10" } });
+    fireEvent.click(screen.getByRole("button", { name: "Try it" }));
+    await vi.waitFor(() => expect(onSave).toHaveBeenCalled());
+    expect(onSave.mock.calls[0][0]).toMatchObject({ type: "maybe", monthKey: "2026-10", item: { name: "Phone", amount: 90000 } });
   });
 });
 
@@ -195,13 +242,14 @@ describe("a budget's card payment", () => {
     months: { "2026-08": blankMonth(), "2026-09": blankMonth() },
   };
 
-  it("can be on any day of the budget's month, and says which statement it goes on", async () => {
+  it("is in the budget's month whatever its date, and goes on that month's statement", async () => {
     const onSave = vi.fn();
     const line = { key: "t:f", label: "Fuel", kind: "card", id: "c1", budget: true, plan: 15000, paid: 0, remaining: 15000, flow: "out", origin: "recurring" };
     render(<RecordPaymentModal plan={carded} monthKey="2026-08" fixedLine={line} onSave={onSave} onClose={() => {}} />);
+    expect(screen.queryByLabelText("Month")).toBeNull(); // paying this line: its month is set
     fireEvent.change(screen.getByLabelText(/Amount paid/), { target: { value: "4000" } });
-    fireEvent.change(screen.getByLabelText("Date"), { target: { value: "2026-08-25" } }); // after the Aug statement, still Aug
-    expect(screen.getByText("Goes on the card's Sep statement.")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Date"), { target: { value: "2026-08-25" } }); // after the Aug statement's day, still Aug
+    expect(screen.getByText("Goes on the card's Aug statement.")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Add payment" }));
     await vi.waitFor(() => expect(onSave).toHaveBeenCalled());
     expect(onSave.mock.calls[0][0]).toMatchObject({ type: "pay", monthKey: "2026-08", payment: { amount: 4000, date: "2026-08-25" } });

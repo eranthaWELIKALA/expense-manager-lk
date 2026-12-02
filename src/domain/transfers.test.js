@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  addDays, addMoneyBack, addOneOff, addTransfer, billsIn, entryMonth, paidSpending, cardCycleDates, statementName, blankMonth, computeMonth, currentMonthKey, lines, makeReal, markPaid, nextM, normalizePlan, payCard, prevM, removeLine, withoutMaybes,
+  addDays, addMoneyBack, addOneOff, addTransfer, billsIn, paidSpending, cardCycleDates, statementName, blankMonth, computeMonth, currentMonthKey, lines, makeReal, markPaid, nextM, normalizePlan, payCard, prevM, removeLine, withoutMaybes,
 } from "./index";
 
 /* Aug: card c1 is charged Food 300 + TV 100 = 400, billed to b1 in Sep. */
@@ -146,28 +146,24 @@ describe("cards with no bank", () => {
 });
 
 describe("card statement cycles", () => {
-  // a 50 charge on the 25th of last month, recorded in the month of the statement it's on:
-  // after a statement on the 20th that's this month's; before one on the 5th, last month's
-  const late = (card) => {
-    const d = live(card), date = P0 + "-25";
-    return addOneOff(d, entryMonth(d, { kind: "card", id: "c1" }, date), { name: "Shoes", amount: 50, kind: "card", targetId: "c1", date });
-  };
+  // a 50 charge on the 25th of last month, recorded in month `mk`: it goes on that month's statement, whatever its date
+  const late = (card, mk) => addOneOff(live(card), mk, { name: "Shoes", amount: 50, kind: "card", targetId: "c1", date: P0 + "-25" });
 
-  it("bill what's up to the statement day, due 21 days later", () => {
-    const d = late({ statementDay: 20 });
+  it("bill a month's charges on its statement, due 21 days later", () => {
+    const d = late({ statementDay: 20 }, N0);
     const stmt = P0 + "-20", due = addDays(stmt, 21);
-    expect(billsIn(d, d.cards[0], N0).map((b) => b.cycle)).toEqual([P0]);
+    expect(billsIn(d.cards[0], N0).map((b) => b.cycle)).toEqual([P0]);
     expect(lines(d, N0).find((l) => l.key === "b:c1")).toMatchObject({ plan: 400, date: due, cycle: P0, tag: expect.stringMatching(/ statement · due /) });
-    expect(card(computeMonth(d, N0), "c1")).toMatchObject({ next: { cycle: N0 }, due: 450 }); // this month's 400 + the late 50
+    expect(card(computeMonth(d, N0), "c1")).toMatchObject({ next: { cycle: N0 }, due: 450 }); // this month's 400 + the 50 recorded in it
   });
 
   it("can fall due in the statement's own month", () => {
-    const d = late({ statementDay: 5, payDays: 21 });
-    expect(billsIn(d, d.cards[0], N0).map((b) => b.cycle)).toEqual([P0]); // 6th last month – 5th this month: last month's statement
+    const d = late({ statementDay: 5, payDays: 21 }, P0);
+    expect(billsIn(d.cards[0], N0).map((b) => b.cycle)).toEqual([P0]); // last month's statement is made on the 5th of this month
     expect(lines(d, N0).find((l) => l.key === "b:c1")).toMatchObject({ plan: 450, date: N0 + "-26" }); // Food by the 5th + the late 50 + last month's TV
   });
 
-  it("an early statement day names the cycle by the month it starts in (9 Jun – 8 Jul is the Jun statement)", () => {
+  it("with an early statement day, a month's statement is made early the next month (the Jun one on 8 Jul)", () => {
     const d = live({ statementDay: 8 });
     expect(cardCycleDates(d.cards[0], P0)).toMatchObject({ cycle: P0, statement: N0 + "-08", due: N0 + "-29" });
     expect(statementName("2026-06")).toBe("Jun statement");

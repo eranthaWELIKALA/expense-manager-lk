@@ -4,7 +4,7 @@ import { Button, EmptyState, StatCard } from "../../components/ui";
 import { useProfile } from "../../contexts/ProfileContext";
 import { useToast } from "../../contexts/ToastContext";
 import { useViewMonth } from "../../hooks/useViewMonth";
-import { addItem, budgetView, dayMonthLabel, fmt, lines, mLabel, monthRail, monthRange, offCalendar } from "../../domain";
+import { addItem, budgetView, dayMonthLabel, fmt, lines, mLabel, monthRail } from "../../domain";
 import { NewExpenseModal, RecordPaymentModal } from "../editors/ExpenseModal";
 import { MonthNav } from "../plan/MonthNav";
 import { usePayments } from "../plan/usePayments";
@@ -55,7 +55,7 @@ export default function BudgetsPage() {
 
   return (
     <>
-      <MonthNav value={mk} range={offCalendar(plan) ? monthRange(plan, mk) : null} items={pills} openedMonths={plan.months} onSelect={setMonth} canEdit={false} />
+      <MonthNav value={mk} items={pills} openedMonths={plan.months} onSelect={setMonth} canEdit={false} />
 
       <div className="page-head2">
         <div>

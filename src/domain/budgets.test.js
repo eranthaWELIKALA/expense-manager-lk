@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   addMoneyBack, blankMonth, budgetView, computeMonth, lines, markPaid, normalizePlan, partOf, paymentsFor, recordPayment, removeItem,
-  removeLine, setMonthDates,
+  removeLine,
 } from "./index";
 
 const B1 = { kind: "bank", id: "b1" }, CASH = { kind: "cash", id: "w1" }, CARD = { kind: "card", id: "c1" };
@@ -57,13 +57,6 @@ describe("budget payments", () => {
     expect(g.perDay).toBeCloseTo(1560);
     const after = budgetView(shopped(), AUG, { today: "2026-09-02" }).budgets[0];
     expect(after).toMatchObject({ status: "past", daysLeft: 0, perDay: 0 });
-  });
-
-  it("follows the plan's month start", () => {
-    const d = { ...shopped(), monthStart: 25 };
-    const g = budgetView(d, SEP, { today: "2026-08-26" });
-    expect(g.range).toEqual({ from: "2026-08-25", to: "2026-09-24" });
-    expect(g.totals).toMatchObject({ status: "now", daysLeft: 30 });
   });
 
   it("matches the month's balances", () => {
@@ -135,58 +128,47 @@ describe("budgets paid from several accounts", () => {
 });
 
 describe("a budget's card payments", () => {
-  /* the card's statement is on the 20th: 21 Aug – 20 Sep is its Sep statement */
+  /* the card's statement is on the 20th; the 14,500 on 21 Aug was recorded in Aug */
   const withStatement = (d) => ({ ...d, cards: [{ ...d.cards[0], statementDay: 20 }] });
-  const late = () => withStatement(shopped()); // the 14,500 on 21 Aug is after the Aug statement
+  const late = () => withStatement(shopped());
   const onCard = (d, mk) => lines(d, mk).filter((l) => l.kind === "card" && l.origin === "part");
 
-  it("go on the statement their date is on, while still counting in the budget's own month", () => {
+  it("go on the statement of the budget's month, whatever their date", () => {
     const d = late();
-    expect(onCard(d, AUG)).toEqual([]);
-    expect(onCard(d, SEP)).toEqual([expect.objectContaining({
-      label: "Groceries (part)", actual: 14500, date: "2026-08-21", partOf: { month: AUG, key: "t:g" }, tag: "Rice · paid 21 Aug · for Aug 2026",
+    expect(onCard(d, AUG)).toEqual([expect.objectContaining({
+      label: "Groceries (part)", actual: 14500, date: "2026-08-21", partOf: { month: AUG, key: "t:g" }, tag: "Rice · paid 21 Aug",
     })]);
+    expect(onCard(d, SEP)).toEqual([]);
     expect(budgetView(d, AUG).budgets[0]).toMatchObject({ spent: 24400 });
-    expect(budgetView(d, SEP).budgets[0]).toMatchObject({ spent: 0 });
   });
 
   it("are billed with that statement", () => {
     const d = late();
-    expect(computeMonth(d, AUG).cards[0].charged).toBe(0);
-    expect(computeMonth(d, SEP).cards[0].charged).toBe(14500);
-    expect(lines(d, "2026-10").find((l) => l.key === "b:c1").plan).toBe(14500); // Sep statement, paid in Oct
+    expect(computeMonth(d, AUG).cards[0].charged).toBe(14500);
+    expect(computeMonth(d, SEP).cards[0].charged).toBe(0);
+    expect(lines(d, SEP).find((l) => l.key === "b:c1").plan).toBe(14500); // Aug statement (20 Aug), paid in Sep
   });
 
   it("say which statement they're on", () => {
     const g = budgetView(late(), AUG).budgets[0];
-    expect(g.payments.map((p) => p.statement)).toEqual([null, null, "Sep statement"]);
+    expect(g.payments.map((p) => p.statement)).toEqual([null, null, "Aug statement"]);
   });
 
-  it("can be removed from the statement's month", () => {
+  it("can be removed from the card", () => {
     const d = late();
-    const r = removeLine(d, SEP, onCard(d, SEP)[0].key);
-    expect(onCard(r, SEP)).toEqual([]);
+    const r = removeLine(d, AUG, onCard(d, AUG)[0].key);
+    expect(onCard(r, AUG)).toEqual([]);
     expect(budgetView(r, AUG).budgets[0].spent).toBe(9900);
   });
 
   it("open the budget they're part of", () => {
     const d = late();
-    expect(paymentsFor(d, AUG, onCard(d, SEP)[0].partOf.key)).toMatchObject({ month: AUG, spent: 24400 });
+    expect(paymentsFor(d, AUG, onCard(d, AUG)[0].key)).toMatchObject({ month: AUG, key: "t:g", spent: 24400 });
   });
 
-  it("leave a budget set aside on a card running over the plan's months", () => {
+  it("leave a budget set aside on a card running over the calendar month", () => {
     const d = withStatement(plan());
     d.templates[0] = { ...d.templates[0], via: CARD, also: [B1] };
     expect(budgetView(d, AUG).budgets[0].range).toEqual({ from: "2026-08-01", to: "2026-08-31" });
-  });
-});
-
-describe("a budget's payments when a month's dates change", () => {
-  it("move to the month their date now counts in", () => {
-    let d = spend(plan(), SEP, "t:g", 2000, CASH, "2026-09-03", "Bread");
-    d = setMonthDates(d, SEP, { from: "2026-09-05" }); // the salary came on the 5th
-    expect(budgetView(d, SEP).budgets[0].payments).toEqual([]);
-    expect(budgetView(d, AUG).budgets[0].payments.map((p) => [p.date, p.note])).toEqual([["2026-09-03", "Bread"]]);
-    expect(setMonthDates(d, SEP, { from: null }).months[SEP].ov["t:g"].payments).toHaveLength(1); // and back
   });
 });

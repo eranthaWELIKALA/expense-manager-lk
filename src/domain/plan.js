@@ -17,22 +17,21 @@
    @typedef {{ov:Object<string,{plan?:number, actual?:number|null, done?:boolean, removed?:boolean, via?:Via}>,
               extra:{id:string, name:string, amount:number, kind:string, id2:string, flow?:string}[],
               adjust:Object<string,number>}} MonthState
-   @typedef {{v:number, active:string, start:string, monthStart?:number, monthStarts?:Object<string,string>,
+   @typedef {{v:number, active:string, start:string,
               banks:Bank[], incomes:Income[], wallets:Wallet[], cards:Card[], templates:Template[], installments:Installment[],
               months:Object<string,MonthState>}} Plan
-              (monthStart: the day the plan's months usually start on, 2–28 — absent = the 1st;
-               monthStarts: months that start on a day of their own, "YYYY-MM" → "YYYY-MM-DD"; see periods.js)
+              (months are calendar months; everything recorded is in the month picked for it, whatever its date)
 */
 
 import { uid } from "./ids";
 import { blankMonth, computeMonth, lines } from "./ledger";
-import { addDays, currentMonthKey, dateInMonth, isDateISO, isMonthKey, mDiff, mLabel, nextM } from "./months";
+import { currentMonthKey, isDateISO, isMonthKey, mDiff, nextM } from "./months";
 import { normalizeLog } from "./history";
-import { canApplyToOneMonth, pastBefore, versionAt, versionedChanges } from "./versions";
-import { currentMonth, monthFor, monthStartDay, startLimits, stmtDay, usualStart } from "./periods";
+import { canApplyToOneMonth, pastBefore, versionedChanges } from "./versions";
 
-/* v5: months follow each account (periods.js) — dated card charges moved to their statement's month. */
-export const PLAN_VERSION = 5;
+/* v6: the month a payment, transfer or income is in is the one picked for it, whatever its date.
+   Months are calendar months: a month start day and months with their own dates (v5) are gone. */
+export const PLAN_VERSION = 6;
 export const PLAN_COLLECTIONS = ["banks", "incomes", "wallets", "cards", "templates", "installments"];
 const MAX_ITEMS_PER_COLLECTION = 500;
 const MAX_MONTHS = 600;
@@ -129,11 +128,10 @@ export function normalizePlan(raw) {
   const fallback = keys.sort().at(-1) || currentMonthKey();
   out.active = isMonthKey(raw.active) ? raw.active : fallback;
   out.start = isMonthKey(raw.start) ? raw.start : out.active;
-  if (monthStartDay(raw) > 1) out.monthStart = monthStartDay(raw); else delete out.monthStart;
-  withStarts(out, raw.monthStarts);
-  if (!(raw.v >= 5)) out.templates = out.templates.map((t) => statementStart(out, t));
+  delete out.monthStart; // v5 month starts: dropped, and everything stays in the month it's already in
+  delete out.monthStarts;
   out.templates = out.templates.map((t) => cleanAlso(out, t));
-  return refileDated(out);
+  return out;
 }
 
 const VIA_KINDS = new Set(["bank", "cash", "card"]);
@@ -152,158 +150,6 @@ function cleanAlso(d, t) {
   }
   return kept.length ? { ...rest, also: kept } : rest;
 }
-
-/**
- * Before v5 a monthly card charge went on whichever statement its day fell in; now month M's charge is
- * on the M statement. Start it from the statement its first charge was on, so that one stays the same.
- */
-function statementStart(d, t) {
-  if (!isMonthKey(t.startMonth) || !t.day) return t;
-  const first = versionAt(t, t.startMonth);
-  const card = first.via && first.via.kind === "card" && (d.cards || []).find((c) => c.id === first.via.id);
-  if (!stmtDay(card)) return t;
-  const startMonth = monthFor(d, first.via, dateInMonth(t.startMonth, first.day || t.day));
-  return startMonth === t.startMonth ? t : { ...t, startMonth };
-}
-
-/* ---------------- which month an entry is in ---------------- */
-
-/** The month an entry dated `date`, paid from account `ref`, is recorded in: never before the plan's first month. */
-export function entryMonth(d, ref, date) {
-  const mk = monthFor(d, ref, date), first = firstMonth(d);
-  return first && mk < first ? first : mk;
-}
-
-/**
- * The month a payment towards `line` dated `date` is recorded in. A budget runs over the plan's months
- * whatever pays it (a part on a card still goes on the statement its date is on — see ledger.js);
- * anything else follows its own account.
- */
-export const lineMonth = (d, line, date) => entryMonth(d, line.budget ? null : { kind: line.kind, id: line.id }, date);
-/** The account whose months a line's payments follow (null: the plan's months). */
-export const lineRef = (line) => (line.budget ? null : { kind: line.kind, id: line.id });
-
-/* Dated one-offs follow the account they're paid from; a transfer follows the account the money leaves
-   (or, for money from outside, the one it goes into). */
-const ENTRIES = {
-  extra: { ref: (e) => ({ kind: e.kind, id: e.id2 }), keys: (e) => ["x:" + e.id] },
-  transfers: { ref: (t) => t.from || t.to, keys: (t) => ["tx:" + t.id, "ti:" + t.id] },
-};
-
-/**
- * Dated one-offs, transfers and budget payments that aren't in the month their date counts in:
- * [{from, to, coll, item, key?}]. A budget's payments (coll "parts", `key` its line) follow the plan's
- * months, and only move to a month the budget is in.
- */
-export function datedMoves(d) {
-  const moves = [];
-  const budgets = new Map((d.templates || []).filter((t) => t.budget && t.active !== false).map((t) => ["t:" + t.id, t]));
-  for (const mk of Object.keys(d.months || {})) {
-    for (const coll of Object.keys(ENTRIES)) {
-      for (const item of d.months[mk][coll] || []) {
-        if (!item || !isDateISO(item.date)) continue;
-        const to = entryMonth(d, ENTRIES[coll].ref(item), item.date);
-        if (to !== mk) moves.push({ from: mk, to, coll, item });
-      }
-    }
-    for (const [key, o] of Object.entries(d.months[mk].ov || {})) {
-      const t = budgets.get(key);
-      if (!t || !o || !Array.isArray(o.payments)) continue;
-      for (const p of o.payments) {
-        if (!p || !isDateISO(p.date)) continue;
-        const to = entryMonth(d, null, p.date);
-        const there = ((d.months[to] || {}).ov || {})[key];
-        if (to === mk || (t.startMonth && to < t.startMonth) || (there && there.removed)) continue;
-        moves.push({ from: mk, to, coll: "parts", key, item: p });
-      }
-    }
-  }
-  return moves;
-}
-
-/** Move one budget payment from month A's line `key` to month B's (both month states); returns [A, B]. */
-function movePart(A, B, key, p) {
-  const a = A.ov[key] || {}, b = B.ov[key] || {};
-  const left = (a.payments || []).filter((x) => x !== p);
-  const { payments: _p, ...aRest } = a;
-  const already = (b.payments || []).some((x) => x && x.id === p.id);
-  return [
-    { ...A, ov: { ...A.ov, [key]: left.length ? { ...aRest, payments: left } : aRest } },
-    { ...B, ov: { ...B.ov, [key]: { ...b, payments: already ? b.payments : [...(b.payments || []), p] } } },
-  ];
-}
-
-/**
- * Keep every dated one-off and transfer in the month its date counts in — after the month start or a
- * card's statement day changes, an undo, or for plans saved before months followed the account. Its
- * month overrides (paid, parts) move with it; months after the last one are added when needed.
- * Returns `d` itself when nothing moves.
- */
-export function refileDated(d) {
-  const moves = datedMoves(d);
-  if (!moves.length) return d;
-  const out = moves.reduce((acc, m) => ensureMonthsThrough(acc, m.to), d);
-  const months = { ...out.months };
-  for (const { from, to, coll, item, key } of moves) {
-    if (coll === "parts") { [months[from], months[to]] = movePart(months[from], months[to], key, item); continue; }
-    const A = months[from], B = months[to];
-    const aOv = { ...A.ov }, bOv = { ...B.ov };
-    for (const k of ENTRIES[coll].keys(item)) {
-      if (k in aOv) { if (!(k in bOv)) bOv[k] = aOv[k]; delete aOv[k]; }
-    }
-    months[from] = { ...A, [coll]: A[coll].filter((x) => x !== item), ov: aOv };
-    const there = (B[coll] || []).some((x) => x && x.id === item.id); // already there (e.g. restored by an undo)
-    months[to] = { ...B, [coll]: there ? B[coll] : [...(B[coll] || []), item], ov: bOv };
-  }
-  return { ...out, months };
-}
-
-/** The plan's months usually start on `day` (1 = calendar months); dated entries move into the month they now count in. */
-export function setMonthStart(d, day) {
-  const { monthStart: _m, ...rest } = d;
-  const s = monthStartDay({ monthStart: day });
-  const next = s > 1 ? { ...rest, monthStart: s } : rest;
-  return refileDated(withStarts(next, d.monthStarts)); // months with a start of their own keep it, unless it's now the usual day
-}
-
-/**
- * Set `out.monthStarts` from `raw`: months with a usable start of their own (well-formed, within the
- * limits, not the usual day). Returns `out`.
- */
-function withStarts(out, raw) {
-  const kept = {};
-  if (isObj(raw)) {
-    for (const k of Object.keys(raw).filter(isMonthKey).sort().slice(-MAX_MONTHS)) {
-      const v = raw[k], { min, max } = startLimits(k);
-      if (isDateISO(v) && v >= min && v <= max && v !== usualStart(out, k)) kept[k] = v;
-    }
-  }
-  if (Object.keys(kept).length) out.monthStarts = kept; else delete out.monthStarts;
-  return out;
-}
-
-/**
- * Month `mk` runs `from` – `to` (when the salary came early or late): sets its own start and the next
- * month's. Either can be left out to keep it, or null for the usual day. Dated entries move into the
- * month they now count in. Throws a user-facing Error when a day is out of its limits.
- */
-export const setMonthDates = (d, mk, dates) => refileDated(withMonthDates(d, mk, dates));
-
-/** setMonthDates without moving anything yet (to preview it: see datedMoves). */
-export function withMonthDates(d, mk, { from, to } = {}) {
-  const starts = { ...(d.monthStarts || {}) };
-  const put = (k, day, what) => {
-    if (day === undefined) return;
-    if (day === null) { delete starts[k]; return; }
-    const { min, max } = startLimits(k);
-    if (!isDateISO(day) || day < min || day > max) throw new Error(`${what} must be between ${dayLabel(what === "Start" ? min : addDays(min, -1))} and ${dayLabel(what === "Start" ? max : addDays(max, -1))}.`);
-    starts[k] = day;
-  };
-  put(mk, from, "Start");
-  put(nextM(mk), to === undefined || to === null ? to : addDays(to, 1), "End");
-  return withStarts({ ...d }, starts); // within the limits a month always ends after it starts
-}
-const dayLabel = (iso) => +iso.slice(8) + " " + mLabel(iso.slice(0, 7)).slice(0, 3);
 
 /* ---------------- mutations (all pure: return a new plan) ---------------- */
 
@@ -372,7 +218,7 @@ export function removePayment(d, mk, lineKey, paymentId) {
  * values onto past months and months already marked paid, so history keeps
  * showing how those payments were really made. Unpaid months follow the edit.
  */
-export function pinPaidHistory(d, coll, before, after, today = currentMonth(d)) {
+export function pinPaidHistory(d, coll, before, after, today = currentMonthKey()) {
   const prefix = { templates: "t:", installments: "i:" }[coll];
   if (!prefix || !before || !before.via) return d;
   const viaChanged = JSON.stringify(before.via) !== JSON.stringify(after.via);

@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { Button, Modal } from "../../components/ui";
-import { dayMonthLabel, mLabel, paymentsFor } from "../../domain";
+import { mLabel, paymentsFor } from "../../domain";
 import { BudgetCard, cardAnchor } from "./BudgetCard";
 
 /**
@@ -17,7 +17,7 @@ export function PaymentsDialog({ plan, monthKey, lineKey, onAdd, onClose }) {
   const to = { pathname: "../budgets", search, hash: "#" + cardAnchor(s.key) };
   return (
     <Modal title={s.label} onClose={onClose}
-      description={`${mLabel(monthKey)} · ${dayMonthLabel(s.range.from)} – ${dayMonthLabel(s.range.to)}` + (s.budget ? " · budget" : " · paid in parts")}
+      description={mLabel(monthKey) + (s.budget ? " · budget" : " · paid in parts")}
       footer={(
         <>
           <Link className="btn gh dlg-left" to={to} onClick={onClose}>Open in Budgets</Link>
