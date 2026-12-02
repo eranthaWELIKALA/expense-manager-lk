@@ -229,10 +229,16 @@
 .hev.undone .hev-main b{color:var(--mute);text-decoration:line-through}
 .hev-r{display:flex;align-items:center;gap:6px}
 
-/* ---------- roll-over dialog ---------- */
+/* ---------- roll-over and starting-balance dialogs ---------- */
 .crry{display:flex;align-items:center;gap:10px;padding:9px 0;border-bottom:1px solid var(--line2)}
 .crry .nm{flex:1;font-size:13px;min-width:0}
 .crry .nm small{display:block;color:var(--mute);font-size:11.5px}
+.crry .nm small.df{font-weight:600}
+.crry .nm small.df.up{color:var(--jade)}
+.crry .nm small.df.down{color:var(--flag)}
+.crry-h{padding:4px 0;font-size:10px;text-transform:uppercase;letter-spacing:.1em;color:var(--mute);font-weight:600}
+.crry-h .nm{font-size:inherit}
+.crry-h span:last-child{width:104px;text-align:right}
 .crry input{width:104px;padding:6px 8px;border:1px solid var(--line);border-radius:7px;text-align:right;background:var(--input);
   font-family:'JetBrains Mono';font-variant-numeric:tabular-nums;font-size:12.5px}
 .crry input:focus{outline:none;border-color:var(--acc);box-shadow:0 0 0 3px var(--accS)}

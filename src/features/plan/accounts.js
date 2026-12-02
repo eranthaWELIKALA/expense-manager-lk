@@ -1,5 +1,22 @@
-import { N, todayISO } from "../../domain";
+import { N, fmt, todayISO } from "../../domain";
 import { accountLogo } from "../../lib/banks";
+
+/**
+ * The gap between what the month before handed across and what the account really started with,
+ * as the account's first line (already settled). Its key is "adj:<kind>:<id>"; removing it goes back
+ * to what was handed across. `counted`: the start was counted (else it's an older correction).
+ */
+function correctionRow(kind, L, counted) {
+  const diff = L.opening - L.carried;
+  if (Math.abs(diff) < 0.005) return [];
+  const amt = Math.abs(diff);
+  return [{
+    key: "adj:" + kind + ":" + L.o.id, origin: "adjust", label: "Balance correction",
+    tag: counted ? (kind === "cash" ? "counted " : "bank showed ") + fmt(L.opening) : "start of month",
+    kind, id: L.o.id, flow: diff > 0 ? "in" : "out", plan: amt, actual: amt, done: true, locked: true,
+    amt, bal: L.opening, actualBal: L.opening,
+  }];
+}
 
 /**
  * Lines still waiting for a tick. Part payments are already paid, and the receiving side
@@ -11,18 +28,22 @@ export const isOpen = (l) => !l.done && !l.maybe && l.origin !== "part" && !/^(w
 
 /**
  * Every bank, cash pot and card in a computed month, as one list for the month view.
- * key is "bank:<id>" | "cash:<id>" | "card:<id>".
+ * key is "bank:<id>" | "cash:<id>" | "card:<id>". A bank's or cash pot's `opening` is what the month
+ * before handed across, `start` what it really started with; a correction line bridges the two.
  */
-export function monthAccounts(plan, month) {
+export function monthAccounts(plan, month, mk) {
   const bankName = (id) => (plan.banks.find((b) => b.id === id) || {}).name;
+  const counted = (mk && plan.months[mk] && plan.months[mk].opening) || {};
   const ledger = (kind) => (L) => {
-    const sum = (flow) => L.rows.filter((r) => r.flow === flow).reduce((s, r) => s + r.amt, 0);
+    const key = kind + ":" + L.o.id;
+    const rows = [...correctionRow(kind, L, key in counted), ...L.rows];
+    const sum = (flow) => rows.filter((r) => r.flow === flow).reduce((s, r) => s + r.amt, 0);
     return {
-      key: kind + ":" + L.o.id, kind, o: L.o, name: L.o.name, rows: L.rows,
+      key, kind, o: L.o, name: L.o.name, rows,
       logo: accountLogo(plan, kind, L.o),
       note: kind === "cash" ? "Withdrawn from " + (bankName(L.o.from) || "—") : L.o.note || "",
-      opening: L.opening, closing: L.closing, actual: L.actual, inSum: sum("in"), outSum: sum("out"),
-      balance: L.closing, short: L.closing < -0.005, open: L.rows.filter(isOpen).length,
+      opening: L.carried, start: L.opening, closing: L.closing, actual: L.actual, inSum: sum("in"), outSum: sum("out"),
+      balance: L.closing, short: L.closing < -0.005, open: rows.filter(isOpen).length,
     };
   };
   return {

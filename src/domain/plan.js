@@ -16,7 +16,10 @@
               (auto: deducted automatically — counts as paid once its due day passes; type: absent = an installment)
    @typedef {{ov:Object<string,{plan?:number, actual?:number|null, done?:boolean, removed?:boolean, via?:Via}>,
               extra:{id:string, name:string, amount:number, kind:string, id2:string, flow?:string}[],
-              adjust:Object<string,number>}} MonthState
+              adjust:Object<string,number>, opening?:Object<string,number>, checked?:boolean}} MonthState
+              (opening: "bank:<id>" / "cash:<id>" → what was really there when the month started — the
+               month starts from it whatever the month before hands across; adjust: older corrections, added
+               to what's handed across; checked: the starting balances were looked at — no reminder)
    @typedef {{v:number, active:string, start:string,
               banks:Bank[], incomes:Income[], wallets:Wallet[], cards:Card[], templates:Template[], installments:Installment[],
               months:Object<string,MonthState>}} Plan
@@ -122,6 +125,7 @@ export function normalizePlan(raw) {
       extra: Array.isArray(M.extra) ? M.extra.filter(isObj) : [],
       transfers: Array.isArray(M.transfers) ? M.transfers.filter((t) => isObj(t) && typeof t.id === "string" && isObj(t.to)) : [],
       adjust: isObj(M.adjust) ? M.adjust : {},
+      ...countedOf(M),
     };
   }
   out.log = normalizeLog(raw.log);
@@ -131,6 +135,18 @@ export function normalizePlan(raw) {
   delete out.monthStart; // v5 month starts: dropped, and everything stays in the month it's already in
   delete out.monthStarts;
   out.templates = out.templates.map((t) => cleanAlso(out, t));
+  return out;
+}
+
+/** A stored month's starting balances and checked flag, well-formed, ready to spread into it. */
+function countedOf(M) {
+  const out = {};
+  if (isObj(M.opening)) {
+    const opening = {};
+    for (const [k, v] of Object.entries(M.opening)) if (/^(bank|cash):./.test(k) && typeof v === "number" && isFinite(v)) opening[k] = v;
+    if (Object.keys(opening).length) out.opening = opening;
+  }
+  if (M.checked === true) out.checked = true;
   return out;
 }
 
@@ -388,6 +404,56 @@ export function rollInto(d, mk, adjustments) {
   const nm = monthOf(opened, nk);
   return { ...withMonth(opened, nk, { ...nm, adjust: { ...(nm.adjust || {}), ...clean } }), active: nk };
 }
+
+/**
+ * Each bank and cash pot at the start of month `mk`: what the month before hands across (`carried`),
+ * what it really starts with (`opening`), and whether that was counted (`counted`) — e.g. after
+ * interest, bank charges or money that came or went without being recorded.
+ */
+export function startBalances(d, mk) {
+  const m = computeMonth(d, mk);
+  const counted = (d.months[mk] && d.months[mk].opening) || {};
+  const one = (kind) => (L) => {
+    const key = kind + ":" + L.o.id;
+    return { key, kind, o: L.o, carried: L.carried, opening: L.opening, counted: key in counted, diff: L.opening - L.carried };
+  };
+  return [...m.banks.map(one("bank")), ...m.wallets.map(one("cash"))];
+}
+
+const cents = (v) => Math.round(v * 100) / 100;
+
+/**
+ * Set what accounts really had when month `mk` started: `counted` maps "bank:<id>" / "cash:<id>" to
+ * the amount, or to null to go back to what the month before hands across. Accounts left out of
+ * `counted` stay as they are. Marks the month's starting balances as checked.
+ */
+export function setStartBalances(d, mk, counted) {
+  const opened = openMonth(d, mk);
+  const M = monthOf(opened, mk);
+  const opening = { ...(M.opening || {}) };
+  const adjust = { ...(M.adjust || {}) };
+  for (const s of startBalances(opened, mk)) {
+    if (!(s.key in (counted || {}))) continue;
+    const v = counted[s.key];
+    delete adjust[s.key]; // a counted balance replaces any older correction
+    if (typeof v === "number" && isFinite(v)) opening[s.key] = cents(v);
+    else delete opening[s.key];
+  }
+  const { opening: _o, ...rest } = M;
+  return withMonth(opened, mk, { ...rest, adjust, ...(Object.keys(opening).length ? { opening } : {}), checked: true });
+}
+
+/** The starting balances of `mk` were looked at and match: no more reminder. */
+export function markStartChecked(d, mk) {
+  const opened = openMonth(d, mk);
+  return withMonth(opened, mk, { ...monthOf(opened, mk), checked: true });
+}
+
+/** Whether month `mk`'s starting balances still need a look (it's started and nobody has checked them). */
+export const needsStartCheck = (d, mk) => {
+  const M = d.months[mk];
+  return !!M && !M.checked && !(M.opening && Object.keys(M.opening).length) && !(M.adjust && Object.keys(M.adjust).length);
+};
 
 export const addItem = (d, coll, item) => ({ ...d, [coll]: [...d[coll], item] });
 export const updateItem = (d, coll, id, patch) => ({ ...d, [coll]: d[coll].map((x) => (x.id === id ? { ...x, ...patch } : x)) });

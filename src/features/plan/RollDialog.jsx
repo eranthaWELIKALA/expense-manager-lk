@@ -1,22 +1,20 @@
-import React, { useState } from "react";
-import { Button, EmptyState, Modal, MoneyInput } from "../../components/ui";
-import { dayMonthLabel, fmt, lines, mLabel, mShort, nextM, parseAmount, statementName } from "../../domain";
+import React, { useMemo, useState } from "react";
+import { Button, EmptyState, Modal } from "../../components/ui";
+import { dayMonthLabel, fmt, lines, mLabel, mShort, nextM, startBalances, statementName } from "../../domain";
+import { BalanceInputs, countedFrom, countedValues } from "./StartBalancesDialog";
 
-/** Confirm moving into next month, with optional opening-balance corrections. */
-export function RollDialog({ plan, monthKey, month, onClose, onConfirm }) {
+/**
+ * Confirm moving into next month, with what each account really has to start it with (optional).
+ * onConfirm(counted) — "bank:<id>" → amount, as StartBalancesDialog saves it.
+ */
+export function RollDialog({ plan, monthKey, onClose, onConfirm }) {
   const nk = nextM(monthKey);
-  const [adj, setAdj] = useState({});
+  const rows = useMemo(() => startBalances(plan, nk), [plan, nk]);
+  const [vals, setVals] = useState(() => countedValues(rows));
   // card statements whose bill falls next month
   const bills = lines(plan, nk).filter((l) => l.origin === "bill" && Number(l.plan) > 0.005)
     .map((l) => ({ o: plan.cards.find((c) => "b:" + c.id === l.key) || { id: l.key, name: l.label }, due: l.plan, date: l.date, cycle: l.cycle }));
   const bankName = (id) => (plan.banks.find((b) => b.id === id) || {}).name;
-  const balances = [...month.banks.map((x) => ({ ...x, k: "bank" })), ...month.wallets.map((x) => ({ ...x, k: "cash" }))];
-
-  const confirm = () => {
-    const parsed = {};
-    Object.keys(adj).forEach((k) => { const v = parseAmount(adj[k]); if (v !== null) parsed[k] = v; });
-    onConfirm(parsed);
-  };
 
   return (
     <Modal
@@ -25,22 +23,15 @@ export function RollDialog({ plan, monthKey, month, onClose, onConfirm }) {
       onClose={onClose}
       footer={<>
         <Button onClick={onClose}>Cancel</Button>
-        <Button variant="primary" onClick={confirm}>Open {mShort(nk)}</Button>
+        <Button variant="primary" onClick={() => onConfirm(countedFrom(rows, vals))}>Open {mShort(nk)}</Button>
       </>}
     >
       <div className="cl" style={{ padding: "10px 0 4px" }}>Balances brought forward</div>
-      {balances.map((B) => {
-        const k = B.k + ":" + B.o.id;
-        return (
-          <div className="crry" key={k}>
-            <div className="nm">{B.o.name}<small>{B.k === "cash" ? "cash on hand" : "bank"} · closes at {fmt(B.closing)}</small></div>
-            <span className={"n " + (B.closing < 0 ? "neg" : "")} style={{ fontSize: 13, fontWeight: 600 }}>{fmt(B.closing)}</span>
-            <MoneyInput className="adj" allowNegative placeholder="adjust" aria-label={"Adjust " + B.o.name}
-              title="Correct the opening balance if the real bank differs"
-              value={adj[k] ?? ""} onChange={(v) => setAdj((a) => ({ ...a, [k]: v }))} />
-          </div>
-        );
-      })}
+      <BalanceInputs rows={rows} vals={vals} onChange={setVals} monthKey={nk}
+        note={(s) => (s.kind === "cash" ? "" : "bank · ") + "closes at " + fmt(s.carried)} />
+      <p className="mut" style={{ fontSize: 12.5, padding: "8px 0 0", margin: 0 }}>
+        Already know what's really there? Enter it, and {mLabel(nk)} starts from that. You can also do this later from Starting balances.
+      </p>
       <div className="cl" style={{ padding: "16px 0 4px" }}>Card bills landing in {mShort(nk)}</div>
       {bills.length === 0 && <EmptyState>No card charges to bill forward.</EmptyState>}
       {bills.map((x) => (

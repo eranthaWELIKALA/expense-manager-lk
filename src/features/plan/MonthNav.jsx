@@ -4,7 +4,7 @@ import { mLabel, mShort, nextM, prevM } from "../../domain";
 
 /**
  * Month rail: prev/next, a pill per opened month, record payment, new expense and the "more" menu.
- * onAction(name): "income" | "back" | "maybe" | "edit:templates" | "edit:incomes" | "edit:installments" | "undo" | "history" | "move"
+ * onAction(name): "income" | "back" | "maybe" | "balances" | "edit:templates" | "edit:incomes" | "edit:installments" | "undo" | "history" | "move"
  */
 export function MonthNav({ value, items, openedMonths, onSelect, onRecord, onNewExpense, onTransfer, onAction, canEdit }) {
   const pillsRef = useRef(null);
@@ -50,6 +50,7 @@ export function MonthNav({ value, items, openedMonths, onSelect, onRecord, onNew
             <MenuItem onClick={() => onAction("maybe")}><span className="mi" aria-hidden>?</span>What if… (check a payment fits)</MenuItem>
             <MenuDivider />
             <MenuLabel>Change</MenuLabel>
+            <MenuItem onClick={() => onAction("balances")}><span className="mi" aria-hidden>=</span>Starting balances…</MenuItem>
             <MenuItem onClick={() => onAction("edit:templates")}><span className="mi" aria-hidden>↻</span>Change a monthly item…</MenuItem>
             <MenuItem onClick={() => onAction("edit:incomes")}><span className="mi" aria-hidden>₨</span>Change a salary…</MenuItem>
             <MenuItem onClick={() => onAction("edit:installments")}><span className="mi" aria-hidden>▤</span>Change an installment…</MenuItem>

@@ -6,9 +6,10 @@ import { useToast } from "../../contexts/ToastContext";
 import { useConfirm } from "../../contexts/ConfirmContext";
 import { useViewMonth } from "../../hooks/useViewMonth";
 import {
-  computeMonth, fmt, lines, mLabel, mShort, nextM, monthRail,
+  computeMonth, fmt, lines, mLabel, mShort, nextM, prevM, monthRail,
   N, isPayable, setOverride, markPaid, removeLine, addOneOff, addItem, openMonth, rollInto, ensureMonthsThrough, dayMonthLabel,
   addTransfer, addMoneyBack, payCard, makeReal, withoutMaybes, viaLabel, firstMonth, instType,
+  currentMonthKey, setStartBalances, startBalances, markStartChecked, needsStartCheck,
 } from "../../domain";
 import { NewExpenseModal, RecordPaymentModal } from "../editors/ExpenseModal";
 import { TransferModal } from "../editors/TransferModal";
@@ -17,6 +18,7 @@ import { AccountList } from "./AccountList";
 import { AccountDetail } from "./AccountDetail";
 import { isOpen, monthAccounts } from "./accounts";
 import { RollDialog } from "./RollDialog";
+import { StartBalancesDialog } from "./StartBalancesDialog";
 import { PayDialog } from "./PayDialog";
 import { IncomeReceivedModal, PickItemModal } from "./ActionModals";
 import { useItemEditor } from "../editors/useItemEditor";
@@ -39,6 +41,7 @@ export default function MonthPage() {
   const [paying, setPaying] = useState(null); // {month, key}: the line being paid (usually in the month on screen)
   const [viewing, setViewing] = useState(null); // {month, key}: the line whose payments are open
   const [modal, setModal] = useState(null); // Actions menu: "income" | "edit:<coll>"
+  const [balancing, setBalancing] = useState(null); // {focus?: account key}: the starting balances dialog
   const [selected, setSelected] = useState(null); // account key ("bank:<id>" …) or "open"; null = first account
   const [openOnly, setOpenOnly] = useState(false);
   const [hideAuto, setHideAuto] = useState(false); // "Needs a tick": leave out automatic deductions
@@ -52,6 +55,7 @@ export default function MonthPage() {
     else if (a === "move") setRolling(true);
     else if (a === "maybe") setAdding("maybe");
     else if (a === "back") setAdding("back");
+    else if (a === "balances") setBalancing({});
     else setModal(a);
   };
   const toast = useToast();
@@ -101,6 +105,20 @@ export default function MonthPage() {
         if (!ok) return;
         update((d) => removeLine(d, mk, key), { label: `Deleted transfer “${line ? line.label : ""}” in ${mShort(mk)}` });
         toast.info("Transfer deleted.");
+        return;
+      }
+      if (key.startsWith("adj:")) { // a correction to where an account started the month
+        const s = startBalances(plan, mk).find((x) => x.key === key.slice(4));
+        if (!s) return;
+        const from = plan.months[prevM(mk)] ? `what ${mLabel(prevM(mk))} hands across` : s.kind === "bank" ? "its opening balance in Setup" : "nothing";
+        const ok = await confirm({
+          title: `Remove the ${fmt(Math.abs(s.diff))} correction to ${s.o.name}?`,
+          message: `${s.o.name} goes back to starting ${mLabel(mk)} with ${from} (${fmt(s.carried)}), and later months change with it.`,
+          confirmLabel: "Remove correction",
+        });
+        if (!ok) return;
+        update((d) => setStartBalances(d, mk, { [s.key]: null }), { label: `Removed the balance correction to “${s.o.name}” in ${mShort(mk)}` });
+        toast.info("Correction removed.");
         return;
       }
       const oneOff = key.startsWith("x:"), part = key.startsWith("p:");
@@ -156,6 +174,14 @@ export default function MonthPage() {
     toast.success(`“${line.label}” recorded as received` + (monthKey === mk ? "." : ` in ${mLabel(monthKey)}.`));
     setModal(null);
   };
+  const saveBalances = async (counted) => {
+    if (!(await confirmNewMonths(mk, `${mLabel(mk)} isn't started yet.`))) return;
+    const n = Object.keys(counted).length;
+    update((d) => setStartBalances(ensureMonthsThrough(d, mk), mk, counted),
+      { label: n ? `Starting balances of ${mShort(mk)} — ${n} account${n === 1 ? "" : "s"} set` : `Starting balances of ${mShort(mk)} checked` });
+    toast.success(n ? `Starting balances for ${mLabel(mk)} saved.` : `Starting balances for ${mLabel(mk)} checked.`);
+    setBalancing(null);
+  };
   const editColl = modal && modal.startsWith("edit:") ? modal.slice(5) : null;
 
   const payLine = paying && (paying.month === mk ? month.ls : lines(plan, paying.month)).find((l) => l.key === paying.key);
@@ -163,7 +189,7 @@ export default function MonthPage() {
   const nextLabel = mShort(nextM(mk));
   const overPlan = month.spent > month.planned;
 
-  const accounts = useMemo(() => monthAccounts(plan, month), [plan, month]);
+  const accounts = useMemo(() => monthAccounts(plan, month, mk), [plan, month, mk]);
   const allAccounts = [...accounts.banks, ...accounts.wallets, ...accounts.cards];
 
   /* Money moving between accounts (or in from outside), and card payments. */
@@ -239,6 +265,17 @@ export default function MonthPage() {
           sub={`across ${new Set(openRows.map((r) => r.account.key)).size} accounts · ${fmt(month.billsNext)} card bills in ${nextLabel}`} />
       </div>
 
+      {canEdit && mk === currentMonthKey() && needsStartCheck(plan, mk) && (
+        <div style={{ marginBottom: 16 }}>
+          <Banner tone="info" action={<span className="banner-a">
+            <Button size="sm" variant="primary" onClick={() => setBalancing({})}>Check balances</Button>
+            <Button size="sm" variant="ghost" onClick={() => update((d) => markStartChecked(d, mk), { label: `Starting balances of ${mShort(mk)} checked` })}>They match</Button>
+          </span>}>
+            New month: do your banks and cash really start {mLabel(mk)} where the plan says? Interest, charges or anything not recorded can change them.
+          </Banner>
+        </div>
+      )}
+
       {month.short.length > 0 && (
         <div style={{ marginBottom: 16 }}>
           <Banner tone="warn">
@@ -278,14 +315,18 @@ export default function MonthPage() {
 
       <div className="mwork">
         <AccountList accounts={accounts} selected={current ? current.key : "open"} onSelect={setSelected} openCount={openRows.length} />
-        <AccountDetail account={current} openRows={tickRows} autoOpen={autoOpen} hideAuto={hideAuto} onHideAuto={setHideAuto} onPayCard={canEdit ? (id) => setAdding({ payCard: id }) : undefined} actions={actions} onPayments={(l) => setViewing(l.partOf || { month: mk, key: l.key })} openOnly={openOnly} onOpenOnly={setOpenOnly}
+        <AccountDetail account={current} openRows={tickRows} autoOpen={autoOpen} hideAuto={hideAuto} onHideAuto={setHideAuto} onPayCard={canEdit ? (id) => setAdding({ payCard: id }) : undefined}
+          onStartBalance={canEdit ? (key) => setBalancing({ focus: key }) : undefined} actions={actions} onPayments={(l) => setViewing(l.partOf || { month: mk, key: l.key })} openOnly={openOnly} onOpenOnly={setOpenOnly}
           nextLabel={nextLabel} />
       </div>
 
       {rolling && (
-        <RollDialog plan={plan} monthKey={mk} month={month} onClose={() => setRolling(false)}
-          onConfirm={(adj) => {
-            update((d) => rollInto(d, mk, adj), { label: `Moved into ${mLabel(nextM(mk))}` });
+        <RollDialog plan={plan} monthKey={mk} onClose={() => setRolling(false)}
+          onConfirm={(counted) => {
+            update((d) => {
+              const rolled = rollInto(d, mk, {});
+              return Object.keys(counted).length ? setStartBalances(rolled, nextM(mk), counted) : rolled;
+            }, { label: `Moved into ${mLabel(nextM(mk))}` });
             setMonth(nextM(mk));
             setRolling(false);
             toast.success(`Moved into ${mLabel(nextM(mk))}. Balances carried over.`);
@@ -313,6 +354,7 @@ export default function MonthPage() {
       {(adding === "new" || adding === "maybe") && <NewExpenseModal plan={plan} monthKey={mk} initialType={adding === "maybe" ? "maybe" : "monthly"} onSave={saveExpense} onClose={() => setAdding(null)} />}
       {(adding === "transfer" || adding === "back") && <TransferModal plan={plan} monthKey={mk} initialKind={adding === "back" ? "back" : "cash"} onSave={saveTransfer} onClose={() => setAdding(null)} />}
       {adding && adding.payCard && <TransferModal plan={plan} monthKey={mk} initialKind="card" initialTo={"card|" + adding.payCard} onSave={saveTransfer} onClose={() => setAdding(null)} />}
+      {balancing && <StartBalancesDialog plan={plan} monthKey={mk} focus={balancing.focus} onSave={saveBalances} onClose={() => setBalancing(null)} />}
       {modal === "income" && <IncomeReceivedModal plan={plan} monthKey={mk} onSave={saveIncome} onClose={() => setModal(null)} />}
       {editColl && (
         <PickItemModal {...PICK[editColl]} items={plan[editColl]} onClose={() => setModal(null)}

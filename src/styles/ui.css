@@ -291,3 +291,4 @@
 .dlg-left{margin-right:auto}
 @media(max-width:560px){.dlg .f .dlg-left{flex:1 1 100%;margin-right:0}}
 /* month dates dialog: the months around it */
+.banner-a{display:flex;gap:6px;flex-wrap:wrap}

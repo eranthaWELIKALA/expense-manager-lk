@@ -15,7 +15,7 @@ const LOCKED_HINT = { bank: "Comes from elsewhere — change it at the source", 
  * Right column of the month view: one account's lines, or (account = null)
  * every open line across accounts. `openRows` = [{line, account}] for that view.
  */
-export function AccountDetail({ account, openRows, autoOpen = 0, hideAuto = false, onHideAuto, onPayCard, actions, onPayments, openOnly, onOpenOnly, nextLabel }) {
+export function AccountDetail({ account, openRows, autoOpen = 0, hideAuto = false, onHideAuto, onPayCard, onStartBalance, actions, onPayments, openOnly, onOpenOnly, nextLabel }) {
   let head, stats, body;
   if (!account) {
     const toPay = openRows.filter((r) => r.line.flow === "out").reduce((s, r) => s + val(r.line), 0);
@@ -63,7 +63,7 @@ export function AccountDetail({ account, openRows, autoOpen = 0, hideAuto = fals
         <Stat key="c" label={a.short ? "Closing · short" : "Closing"} value={fmt(a.closing)} tone={a.short ? "neg" : undefined} />,
         <Stat key="a" label="Actual balance" value={fmt(a.actual)} tone={a.actual < -0.005 ? "neg" : undefined} />,
       ];
-    const base = Math.abs(a.opening || 0) || 1;
+    const base = Math.abs(a.start ?? a.opening ?? 0) || 1;
     body = (
       <>
         <LineHeader showBalance={!card} />
@@ -93,6 +93,9 @@ export function AccountDetail({ account, openRows, autoOpen = 0, hideAuto = fals
         )}
         {account && account.kind === "card" && onPayCard && (
           <Button size="sm" variant="primary" onClick={() => onPayCard(account.o.id)}>Pay card</Button>
+        )}
+        {account && account.kind !== "card" && onStartBalance && (
+          <Button size="sm" onClick={() => onStartBalance(account.key)} title="Set what was really in this account when the month started">Starting balance</Button>
         )}
         {account && (
           <div className="mseg" role="group" aria-label="Show">

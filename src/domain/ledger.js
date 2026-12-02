@@ -363,18 +363,25 @@ export function computeMonth(d, key, depth = 0) {
   return r;
 }
 
+/**
+ * Where an account starts month `key`. `carried`: what the month before hands across (or, in the
+ * first month, a bank's opening balance from Setup). `opening`: what it really starts with — the
+ * balance you counted at the start of the month when you've set one (months[key].opening), else
+ * `carried` plus any older correction (months[key].adjust). The gap between them is the correction.
+ */
 function openingFor(d, key, kind, id, depth) {
   const M = d.months[key] || blankMonth();
-  const adj = N((M.adjust || {})[kind + ":" + id]);
+  const k = kind + ":" + id;
+  const counted = (M.opening || {})[k];
+  let carried = 0;
   const pk = prevM(key);
   if (d.months[pk] && depth < MAX_CHAIN) {
     const p = computeMonth(d, pk, depth + 1);
-    const grp = kind === "bank" ? p.banks : p.wallets;
-    const f = grp.find((x) => x.o.id === id);
-    return (f ? f.closing : 0) + adj;
-  }
-  if (kind === "bank") return N((d.banks.find((b) => b.id === id) || {}).opening) + adj;
-  return adj;
+    const f = (kind === "bank" ? p.banks : p.wallets).find((x) => x.o.id === id);
+    carried = f ? f.closing : 0;
+  } else if (kind === "bank") carried = N((d.banks.find((b) => b.id === id) || {}).opening);
+  const opening = typeof counted === "number" && isFinite(counted) ? counted : carried + N((M.adjust || {})[k]);
+  return { carried, opening };
 }
 
 const ORIGIN_ORDER = { salary: 0, move: 1, bill: 2, recurring: 3, installment: 3, part: 3, oneoff: 4, withdrawal: 5 };
@@ -385,8 +392,8 @@ const isSpend = (l) => l.flow === "out" && !["bill", "withdrawal", "move", "tran
 function doMonth(d, key, depth) {
   const ls = lines(d, key);
   const build = (kind, o) => {
-    let bal = openingFor(d, key, kind, o.id, depth);
-    const opening = bal;
+    const { carried, opening } = openingFor(d, key, kind, o.id, depth);
+    let bal = opening;
     const order = (l) => (kind === "cash" && l.flow === "in" ? -1 : ORIGIN_ORDER[l.origin] ?? 3); // a cash pot is filled before it's spent
     const when = (l) => l.date || (l.day ? dateInMonth(key, l.day) : ""); // its day in the month
     const rows = ls.filter((l) => l.kind === kind && l.id === o.id)
@@ -395,7 +402,7 @@ function doMonth(d, key, depth) {
     // what's really there: only money that has actually come in or gone out (actualBal = running, per row)
     let actual = opening;
     rows.forEach((l) => { if (!l.maybe) actual += l.flow === "in" ? settled(l) : -settled(l); l.actualBal = actual; });
-    return { o, opening, rows, closing: bal, actual };
+    return { o, carried, opening, rows, closing: bal, actual };
   };
 
   const banks = (d.banks || []).map((b) => build("bank", b));
