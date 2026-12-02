@@ -7,7 +7,7 @@ import {
 import { validateAmount, validateDate, validateDay, validateMonth, validateName } from "../../lib/validation";
 import {
   AlsoPaidWithField, CountField, DateField, InstallmentFields, MoneyField, MonthField, NameField, PaidHowField, PaymentMethodField, TextField,
-  dateRule, decodeAlso, decodeVia, defaultVia, encodeVia, minDateFor, monthChoices, statementHint, validateVia, viaOrChoose,
+  CHOOSE, dateRule, decodeAlso, decodeVia, defaultVia, encodeVia, minDateFor, monthChoices, statementHint, validateVia, viaOrChoose,
 } from "./fields";
 import { INST_PLACEHOLDER, installmentDefaults, installmentFromForm, validateInstallment } from "./itemModals";
 
@@ -140,8 +140,8 @@ export function RecordPaymentModal({ plan, monthKey, fixedLine, onSave, onRemove
           : selected ? (selected.paid > 0 && !selected.done ? `Amount paid now · ${fmt(left)} left` : "Amount paid") : "Amount"} />
         <PaymentMethodField plan={plan} form={form} label="Paid with"
           hint={statementHint(plan, decodeVia(v.via), mk) || (selected && !selected.kind ? "Any account — it goes into the one you pick, for this month." : undefined)}
-          preferred={budget && selected.also ? [encodeVia(selected), ...selected.also.map(encodeVia)] : recent.length ? recent : undefined}
-          preferredLabel={budget ? `For ${selected.label}` : recent.length ? "Recently used" : undefined} />
+          preferred={recent.length ? recent : budget && selected.also ? [encodeVia(selected), ...selected.also.map(encodeVia)] : undefined}
+          preferredLabel={recent.length ? "Recently used" : budget ? `For ${selected.label}` : undefined} />
         {!fixedLine && <MonthField form={form} label="Month" choices={monthChoices(plan, { around: monthKey, keep: v.month })} />}
         <DateField form={form} label="Date" min={minDate}
           hint={ahead && !selected ? "In the future — saved as scheduled, not paid." : undefined} />
@@ -201,7 +201,7 @@ export function NewExpenseModal({ plan, monthKey, initialType = "monthly", budge
       : {
         name: validateName(v.name),
         amount: validateAmount(v.amount, { positive: true }),
-        via: validateVia(v.via, v.type === "monthly" && v.budget !== "budget"),
+        via: validateVia(v.via, v.type === "monthly"),
         month: validateMonth(v.month),
         day: v.type === "monthly" && v.budget !== "budget" ? validateDay(v.day, "Due day") : "",
         date: v.type === "maybe" ? validateDate(v.date, dateRule(plan)) : "",
@@ -222,7 +222,7 @@ export function NewExpenseModal({ plan, monthKey, initialType = "monthly", budge
       type: vals.type,
       item: {
         id: uid("t"), name: vals.name.trim(), amount: numOr(vals.amount), ...(via ? { via } : {}), flow: "out", active: true, startMonth: vals.month,
-        ...(vals.budget === "budget" ? { budget: true, ...(decodeAlso(vals.also, vals.via).length ? { also: decodeAlso(vals.also, vals.via) } : {}) } : day >= 1 ? { day } : {}),
+        ...(vals.budget === "budget" ? { budget: true, ...(via && decodeAlso(vals.also, vals.via).length ? { also: decodeAlso(vals.also, vals.via) } : {}) } : day >= 1 ? { day } : {}),
       },
     });
   });
@@ -233,7 +233,7 @@ export function NewExpenseModal({ plan, monthKey, initialType = "monthly", budge
       {!budgetOnly && <Segmented label="Expense type" options={TYPES} value={v.type} onChange={(t) => form.set("type", t)} />}
       <NameField form={form} label="What for" placeholder={v.type === "installment" ? INST_PLACEHOLDER[instType(v.itype).value] : v.type === "maybe" ? "e.g. New phone" : v.budget === "budget" ? "e.g. Cricket" : "e.g. Electricity"} />
       <div className="form-grid">
-        <PaymentMethodField plan={plan} form={form} label={budgetOnly ? "Mainly paid with" : "Pay with"} choose={v.type === "monthly" && v.budget !== "budget"} />
+        <PaymentMethodField plan={plan} form={form} label={budgetOnly ? "Mainly paid with" : "Pay with"} choose={v.type === "monthly"} />
         {v.type === "monthly" && <MoneyField form={form} label={v.budget === "budget" ? "Budget each month" : "Amount each month"} />}
         {v.type === "monthly" && <MonthField form={form} label="Starts in" choices={choices} />}
         {v.type === "monthly" && v.budget !== "budget" && <CountField form={form} name="day" label="Due day" placeholder="optional" hint="Day of the month it's due." />}
@@ -242,7 +242,7 @@ export function NewExpenseModal({ plan, monthKey, initialType = "monthly", budge
         {v.type === "maybe" && <DateField form={form} label="When" min={minDate} />}
         {v.type === "monthly" && !budgetOnly && <PaidHowField form={form} />}
       </div>
-      {v.type === "monthly" && v.budget === "budget" && <AlsoPaidWithField plan={plan} form={form} primary={v.via} />}
+      {v.type === "monthly" && v.budget === "budget" && v.via !== CHOOSE && <AlsoPaidWithField plan={plan} form={form} primary={v.via} />}
       {v.type === "installment" && <InstallmentFields form={form} plan={plan} />}
     </FormModal>
   );

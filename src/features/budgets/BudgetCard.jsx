@@ -99,13 +99,15 @@ function PaymentList({ plan, s, onRemove }) {
 export function BudgetCard({ plan, s, compact = false, onAdd, onRemove, highlight = false }) {
   const names = s.via.map((v) => accountName(plan, v));
   const used = s.byAccount.filter((a) => a.amount > 0.005);
+  const anyAccount = !s.line.kind; // paid however you choose: no account of its own
+  const logos = (anyAccount ? used.map((a) => a.via) : s.via).map((v) => ({ ...viaLogo(plan, v), name: accountName(plan, v) }));
   const ratio = s.plan > 0 ? s.spent / s.plan : s.spent > 0 ? 1 : 0;
   const done = !s.budget && s.closed;
   return (
     <article className={cx("bud", compact && "compact", highlight && "hl")} id={compact ? undefined : cardAnchor(s.key)} aria-label={compact ? undefined : s.label}>
       {!compact && (
         <header className="bud-h">
-          <AccountLogos logos={s.via.map((v) => ({ ...viaLogo(plan, v), name: accountName(plan, v) }))} size="lg" />
+          <AccountLogos logos={logos.length ? logos : [{ ...viaLogo(plan, null), name: s.label }]} size="lg" />
           <div className="bud-t">
             <div className="bud-name">
               <h3>{s.label}</h3>
@@ -114,8 +116,10 @@ export function BudgetCard({ plan, s, compact = false, onAdd, onRemove, highligh
               {s.budget && s.closed && s.status === "now" && <Badge>closed</Badge>}
             </div>
             <div className="bud-via">
-              {s.budget ? "Paid with " + orList(names) : "Paid from " + names[0]}
-              {s.budget && names.length > 1 ? ` · the rest stays set aside in ${names[0]}` : ""}
+              {anyAccount
+                ? "Paid however you choose" + (used.length ? " · so far " + orList(used.map((a) => accountName(plan, a.via))) : "")
+                : <>{s.budget ? "Paid with " + orList(names) : "Paid from " + names[0]}
+                  {s.budget && names.length > 1 ? ` · the rest stays set aside in ${names[0]}` : ""}</>}
             </div>
           </div>
           <div className="bud-amt">

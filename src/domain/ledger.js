@@ -210,7 +210,7 @@ function computeLines(d, key, withBills) {
       // no payment method: you choose how when you pay it — until then it's in no account (kind/id null, choose)
       const at = t.via && t.via.kind && t.via.id ? t.via : null;
       push({ key: "t:" + t.id, label: t.name, kind: at ? at.kind : null, id: at ? at.id : null, flow: t.flow === "in" ? "in" : "out", plan: N(t.amount), origin: "recurring",
-        tag: joinTags(budget && at ? "budget" : null, due), day, ...(budget && at ? { budget, ...(also.length ? { also } : {}) } : {}), ...(at ? {} : { choose: true }) });
+        tag: joinTags(budget ? "budget" : null, due), day, ...(budget ? { budget, ...(also.length ? { also } : {}) } : {}), ...(at ? {} : { choose: true }) });
     }
   });
 
@@ -471,8 +471,8 @@ function doMonth(d, key, depth) {
   const spentDirect = ls.filter((l) => l.kind === "bank" && isSpend(l)).reduce((s, l) => s + val(l), 0);
   const spentCash = ls.filter((l) => l.kind === "cash" && isSpend(l)).reduce((s, l) => s + val(l), 0);
   const spentCard = cards.reduce((s, c) => s + c.charged, 0);
-  // monthly items paid however you choose, not paid yet: in no account, but still to pay
-  const toChoose = ls.filter((l) => !l.kind && isSpend(l) && !l.maybe).reduce((s, l) => s + val(l), 0);
+  // monthly items paid however you choose, not paid yet (a budget: what's left of it): in no account, but still to pay
+  const toChoose = ls.filter((l) => !l.kind && isSpend(l) && !l.maybe && !l.done).reduce((s, l) => s + val(l), 0);
   const planned = ls.filter(isSpend).reduce((s, l) => s + N(l.plan), 0);
   // money back lowers what this month's payments cost (never below nothing); other money in is income
   const paidBack = ls.filter((l) => isSpend(l) && l.back && !l.maybe).reduce((s, l) => s + Math.min(l.back, Math.max(0, val(l))), 0);

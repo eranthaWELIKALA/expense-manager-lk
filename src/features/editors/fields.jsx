@@ -166,7 +166,7 @@ export const CHOOSE_HINT = "It isn't taken from any account until you pay it. Th
 
 /** Check a "Pay with" choice; `canChoose`: "Choose when paying" is allowed here. */
 export const validateVia = (v, canChoose = false) => (!v ? "Choose how it's paid."
-  : v === CHOOSE && !canChoose ? "Choose an account — only monthly expenses (not budgets) can be paid however you choose." : "");
+  : v === CHOOSE && !canChoose ? "Choose an account — only monthly expenses can be paid however you choose." : "");
 
 /** The method a form's "Pay with" holds, or null for "Choose when paying". */
 export const viaOrChoose = (s) => (s === CHOOSE ? null : decodeVia(s));

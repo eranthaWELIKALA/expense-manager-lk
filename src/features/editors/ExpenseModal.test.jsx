@@ -280,6 +280,18 @@ describe("a monthly expense paid however you choose", () => {
     expect(item).not.toHaveProperty("via");
   });
 
+  it("works for a new budget too", async () => {
+    const onSave = vi.fn();
+    render(<NewExpenseModal plan={plan} monthKey="2026-08" budgetOnly onSave={onSave} onClose={() => {}} />);
+    fireEvent.change(screen.getByLabelText("What for"), { target: { value: "Groceries" } });
+    fireEvent.change(screen.getByLabelText("Budget each month"), { target: { value: "40000" } });
+    fireEvent.change(screen.getByLabelText("Mainly paid with"), { target: { value: "any" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add budget" }));
+    await vi.waitFor(() => expect(onSave).toHaveBeenCalled());
+    expect(onSave.mock.calls[0][0].item).toMatchObject({ name: "Groceries", amount: 40000, budget: true });
+    expect(onSave.mock.calls[0][0].item).not.toHaveProperty("via");
+  });
+
   it("isn't offered for installments or what-ifs", () => {
     render(<NewExpenseModal plan={plan} monthKey="2026-08" initialType="maybe" onSave={() => {}} onClose={() => {}} />);
     expect(screen.queryByRole("option", { name: "Choose when paying" })).toBeNull();
@@ -314,12 +326,24 @@ describe("RecurringModal — paid however you choose", () => {
     expect(onSave.mock.calls[0][0]).not.toHaveProperty("via");
   });
 
-  it("asks for an account once it's a budget", async () => {
+  it("can be a budget too — with no other accounts to list, since any will do", async () => {
     const onSave = vi.fn();
     render(<RecurringModal plan={plan} item={fuel} onSave={onSave} onClose={() => {}} />);
     fireEvent.change(screen.getByLabelText("How it's paid"), { target: { value: "budget" } });
+    expect(screen.queryByText(/Also paid with/i)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    expect(await screen.findByText(/only monthly expenses \(not budgets\) can be paid however you choose/)).toBeTruthy();
+    await vi.waitFor(() => expect(onSave).toHaveBeenCalled());
+    expect(onSave.mock.calls[0][0]).toMatchObject({ id: "t2", budget: true });
+    expect(onSave.mock.calls[0][0]).not.toHaveProperty("via");
+    expect(onSave.mock.calls[0][0]).not.toHaveProperty("also");
+  });
+
+  it("asks for an account for money coming in", async () => {
+    const onSave = vi.fn();
+    render(<RecurringModal plan={plan} item={fuel} onSave={onSave} onClose={() => {}} />);
+    fireEvent.change(screen.getByLabelText("Kind"), { target: { value: "in" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByText(/only monthly expenses can be paid however you choose/)).toBeTruthy();
     expect(onSave).not.toHaveBeenCalled();
   });
 });

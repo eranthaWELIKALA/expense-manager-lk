@@ -77,3 +77,29 @@ describe("changing how it's paid", () => {
     expect(fuel(next, DEC)).toMatchObject({ kind: null, choose: true });
   });
 });
+
+describe("a budget paid however you choose", () => {
+  /* Groceries: a 40,000 budget, each payment from whichever account it's paid with. */
+  const groceries = () => {
+    const d = plan();
+    d.templates = [{ id: "t1", name: "Groceries", amount: 40000, flow: "out", active: true, budget: true }];
+    return d;
+  };
+
+  it("keeps what's left of it as still to pay from any account, and each payment in its own account", () => {
+    let d = recordPayment(groceries(), DEC, "t:t1", { amount: 6000, via: CARD, date: "2026-12-02" });
+    d = recordPayment(d, DEC, "t:t1", { amount: 4000, via: CASH, date: "2026-12-04" });
+    expect(fuel(d, DEC)).toMatchObject({ kind: null, choose: true, budget: true, paid: 10000, remaining: 30000 });
+    const m = computeMonth(d, DEC);
+    expect(m).toMatchObject({ toChoose: 30000, spentCard: 6000, spentCash: 4000, spent: 40000 });
+    const b = budgetView(d, DEC).budgets[0];
+    expect(b).toMatchObject({ spent: 10000, left: 30000, via: [] });
+    expect(b.byAccount.map((a) => a.via.kind)).toEqual(["card", "cash"]);
+    expect(recentVias(d, "t:t1", DEC)).toEqual([CASH, CARD]);
+  });
+
+  it("once closed, has nothing more to pay", () => {
+    let d = recordPayment(groceries(), NOV, "t:t1", { amount: 6000, via: CARD, date: "2026-11-02", settle: true });
+    expect(computeMonth(d, NOV)).toMatchObject({ toChoose: 0, spent: 6000 });
+  });
+});

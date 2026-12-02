@@ -64,7 +64,7 @@ function paymentsOf(d, mk, l) {
     list.sort((a, b) => (a.date && b.date ? a.date.localeCompare(b.date) || a.i - b.i : a.date ? -1 : b.date ? 1 : a.i - b.i));
     return list;
   }
-  if (!l.done || !(val(l) > 0.005)) return [];
+  if (!l.done || !(val(l) > 0.005) || !l.kind) return []; // paid however you choose: only its payments say how
   const ov = ((d.months[mk] || {}).ov || {})[l.key] || {};
   const date = isDateISO(ov.paidOn) ? ov.paidOn : l.date || null;
   return [{ id: null, amount: val(l), date, note: null, via: own, statement: statementOf(own), whole: true }];

@@ -166,12 +166,12 @@ export function RecurringModal({ plan, item, startMonth, onSave, onClose, onDele
   const form = useForm(
     {
       name: str(item?.name), amount: str(item?.amount ?? ""), flow: item?.flow || "out", budget: item?.budget ? "budget" : "one",
-      via: !item ? defaultVia(plan) : item.via ? encodeVia(item.via) : item.flow === "out" || !item.flow ? CHOOSE : "", to: item?.to || "",
+      via: !item ? defaultVia(plan) : item.via ? encodeVia(item.via) : (item.flow || "out") === "out" ? CHOOSE : "", to: item?.to || "",
       also: (item?.also || []).map(encodeVia),
       month: item ? item.startMonth || "" : startMonth || "", day: str(item?.day ?? ""),
     },
     (v) => ({
-      name: validateName(v.name), amount: validateAmount(v.amount), via: validateVia(v.via, v.flow === "out" && v.budget !== "budget"),
+      name: validateName(v.name), amount: validateAmount(v.amount), via: validateVia(v.via, v.flow === "out"),
       day: validateDay(v.day, "Due day"),
       to: v.flow === "move" && !v.to ? "Choose the bank it moves into." : v.flow === "move" && v.via === "bank|" + v.to ? "Pick a different bank." : "",
     }),
@@ -181,7 +181,7 @@ export function RecurringModal({ plan, item, startMonth, onSave, onClose, onDele
     if (!next.via) delete next.via; // choose when paying
     if (v.flow === "move") next.to = v.to; else delete next.to;
     if (v.flow === "out" && v.budget === "budget") next.budget = true; else delete next.budget;
-    const also = next.budget ? decodeAlso(v.also, v.via) : [];
+    const also = next.budget && next.via ? decodeAlso(v.also, v.via) : []; // paid however you choose: any account anyway
     if (also.length) next.also = also; else delete next.also;
     if (v.month) next.startMonth = v.month; else delete next.startMonth;
     if (numOr(v.day) >= 1) next.day = Math.round(numOr(v.day)); else delete next.day;
@@ -202,12 +202,12 @@ export function RecurringModal({ plan, item, startMonth, onSave, onClose, onDele
         <MoneyField form={form} label={form.values.flow === "out" && form.values.budget === "budget" ? "Budget each month" : "Amount each month"} />
         {form.values.flow === "out" && <PaidHowField form={form} />}
         <PaymentMethodField plan={plan} form={form} label={form.values.flow === "in" ? "Received into" : form.values.flow === "move" ? "Move from" : "Pay with"}
-          choose={form.values.flow === "out" && form.values.budget !== "budget"} />
+          choose={form.values.flow === "out"} />
         {form.values.flow === "move" && <BankField plan={plan} form={form} name="to" label="Move into" />}
         <MonthField form={form} label="Starts in" none="Every month" choices={monthChoices(plan, { around: startMonth, keep: form.values.month })} />
         <CountField form={form} name="day" label="Due day" placeholder="optional" hint="Day of the month it's due." />
       </div>
-      {form.values.flow === "out" && form.values.budget === "budget" && <AlsoPaidWithField plan={plan} form={form} primary={form.values.via} />}
+      {form.values.flow === "out" && form.values.budget === "budget" && form.values.via !== CHOOSE && <AlsoPaidWithField plan={plan} form={form} primary={form.values.via} />}
     </FormModal>
   );
 }
