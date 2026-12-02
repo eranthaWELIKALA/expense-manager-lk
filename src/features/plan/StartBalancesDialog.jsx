@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { Button, Modal, MoneyInput } from "../../components/ui";
-import { fmt, mLabel, parseAmount, prevM, startBalances } from "../../domain";
+import { Button, Modal, MoneyInput, TextInput } from "../../components/ui";
+import { cardBills, fmt, mLabel, parseAmount, prevM, startBalances } from "../../domain";
+import { billFrom, billWhere } from "./CardBillDialog";
 
 /** How a counted balance compares with what was expected, in words. */
 export const diffText = (diff) =>
@@ -48,14 +49,74 @@ export function BalanceInputs({ rows, vals, onChange, note, monthKey }) {
   });
 }
 
+/** The bill boxes' starting values: what was set from the statement, else empty (the plan's figure). */
+const billValues = (bills) => Object.fromEntries(bills.map((b) => [b.o.id, {
+  amount: b.set && b.set.amount !== undefined ? String(b.set.amount) : "", note: (b.set && b.set.note) || "",
+}]));
+
+/** A set bill as it's stored ({amount?, note?}), or null. */
+const stored = (set) => (set ? { ...(set.amount !== undefined ? { amount: set.amount } : {}), ...(set.note ? { note: set.note } : {}) } : null);
+
+/**
+ * What to save from the bill boxes: card id → {amount?, note?}, or null where a set bill was cleared;
+ * cards left as they were are left out. Here an amount typed is always kept, even one the same as the plan's.
+ */
+export function billsFrom(bills, vals) {
+  const out = {};
+  bills.forEach((b) => {
+    const typed = vals[b.o.id] || { amount: "", note: "" };
+    const next = billFrom({ ...b, known: false }, typed.amount, typed.note);
+    if (JSON.stringify(next) !== JSON.stringify(stored(b.set))) out[b.o.id] = next;
+  });
+  return out;
+}
+
+/**
+ * One row per card with a bill this month: the statement it's for, the plan's figure ("—" when the
+ * statement's month isn't in the plan), a box for what the statement says to pay, and a note once
+ * there's an amount (or a note already). rows: cardBills(plan, mk).
+ */
+function BillInputs({ plan, bills, vals, onChange, monthKey }) {
+  return bills.map((b) => {
+    const typed = vals[b.o.id] || { amount: "", note: "" };
+    const set = (patch) => onChange({ ...vals, [b.o.id]: { ...typed, ...patch } });
+    const v = parseAmount(typed.amount);
+    const diff = v !== null && b.known ? v - b.planned : null;
+    return (
+      <div className="crry-g" key={b.key}>
+        <div className="crry">
+          <div className="nm">
+            {b.o.name}
+            <small>{billWhere(plan, b)}</small>
+            {diff !== null && <small className={"df " + (Math.abs(diff) < 0.005 ? "eq" : diff > 0 ? "up" : "down")}>{diffText(diff).replace("expected", "the plan")}</small>}
+          </div>
+          <span className="n" style={{ fontSize: 13, fontWeight: 600 }}>{b.known ? fmt(b.planned) : "—"}</span>
+          <MoneyInput data-k={b.key} placeholder="statement"
+            aria-label={`${b.o.name}: bill to pay in ${mLabel(monthKey)}`}
+            title="What the statement says to pay — leave it empty to go with the plan"
+            value={typed.amount} onChange={(x) => set({ amount: x })} />
+        </div>
+        {(typed.amount !== "" || typed.note !== "") && (
+          <TextInput className="crry-note" maxLength={120} aria-label={`${b.o.name}: note`}
+            placeholder="Note — e.g. includes interest, or what was left unpaid last month"
+            value={typed.note} onChange={(e) => set({ note: e.target.value })} />
+        )}
+      </div>
+    );
+  });
+}
+
 /**
  * Check where month `monthKey` starts: what each bank and cash pot really had, against what the month
- * before hands across. Differences (interest, bank charges, money not recorded) become corrections.
- * focus: an account key ("bank:<id>") to start in. onSave(counted) — see countedFrom.
+ * before hands across, and what each card's statement says to pay this month. Differences (interest,
+ * bank charges, money not recorded) become corrections. focus: an account key ("bank:<id>") to start in.
+ * onSave({counted, bills}) — see countedFrom and billsFrom.
  */
 export function StartBalancesDialog({ plan, monthKey, focus, onSave, onClose }) {
   const rows = useMemo(() => startBalances(plan, monthKey), [plan, monthKey]);
   const [vals, setVals] = useState(() => countedValues(rows));
+  const bills = useMemo(() => cardBills(plan, monthKey), [plan, monthKey]);
+  const [billVals, setBillVals] = useState(() => billValues(bills));
   const box = useRef(null);
   const prev = prevM(monthKey);
   const fromPrev = !!plan.months[prev];
@@ -76,14 +137,19 @@ export function StartBalancesDialog({ plan, monthKey, focus, onSave, onClose }) 
       onClose={onClose}
       footer={<>
         <Button onClick={onClose}>Cancel</Button>
-        <Button variant="primary" onClick={() => onSave(countedFrom(rows, vals))}>Save balances</Button>
+        <Button variant="primary" onClick={() => onSave({ counted: countedFrom(rows, vals), bills: billsFrom(bills, billVals) })}>Save</Button>
       </>}
     >
       <div ref={box}>
         <div className="crry crry-h" aria-hidden><span className="nm">Account</span><span>Expected</span><span>Really there</span></div>
         <BalanceInputs rows={rows} vals={vals} onChange={setVals} note={note} monthKey={monthKey} />
+        {bills.length > 0 && <>
+          <div className="crry crry-h" aria-hidden style={{ paddingTop: 18 }}><span className="nm">Card bills to pay in {mLabel(monthKey)}</span><span>Plan</span><span>Statement</span></div>
+          <BillInputs plan={plan} bills={bills} vals={billVals} onChange={setBillVals} monthKey={monthKey} />
+        </>}
         <p className="mut" style={{ fontSize: 12.5, padding: "12px 0 0", margin: 0 }}>
           Leave a box empty to go with what's expected. Later months carry on from the balances you enter.
+          {bills.length > 0 && " A card bill can also be set later with Set bill on the card."}
         </p>
       </div>
     </Modal>

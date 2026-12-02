@@ -168,18 +168,19 @@ function computeLines(d, key, withBills) {
     })
   );
 
-  /* card statements due this month bill to the card's bank */
+  /* card statements due this month bill to the card's bank — what the statement says, once it's set */
   if (withBills) {
     (d.cards || []).forEach((c) => {
       if (!c.bank) return;
       const due = billsIn(c, key);
-      const tot = due.reduce((s, b) => s + cardTotal(d, b.cycle, c.id), 0);
+      const set = billSet(d, key, c.id);
+      const tot = set && set.amount !== undefined ? set.amount : due.reduce((s, b) => s + cardTotal(d, b.cycle, c.id), 0);
       if (Math.abs(tot) < 0.005) return;
-      const last = due[due.length - 1];
-      const day = last.due ? dayOfDate(last.due) : null;
+      const last = due[due.length - 1] || null;
+      const day = last && last.due ? dayOfDate(last.due) : null;
       push({ key: "b:" + c.id, label: c.name + " bill", kind: "bank", id: c.bank, flow: "out", plan: tot, origin: "bill",
-        tag: joinTags(statementName(last.cycle), day ? "due " + ordinal(day) : null), cycle: last.cycle,
-        locked: true, day, ...(last.due ? { date: last.due } : {}) });
+        tag: joinTags(last ? statementName(last.cycle) : null, set ? set.note : null, day ? "due " + ordinal(day) : null), cycle: last ? last.cycle : null,
+        locked: true, day, ...(last && last.due ? { date: last.due } : {}), ...(set ? { billSet: true } : {}) });
     });
   }
 
@@ -285,6 +286,20 @@ export function cardCycleDates(c, M) {
   return { cycle: M, statement: null, due: N(c.dueDay) >= 1 ? dateInMonth(nextM(M), Math.round(N(c.dueDay))) : null };
 }
 
+/**
+ * A card's bill in month `key` as you set it from the statement (months[key].bills[cardId]), or null.
+ * `amount`: what the statement says to pay (it replaces the plan's figure, and is what the card owes at
+ * that point); `note`: why. Either may be missing.
+ */
+export function billSet(d, key, cardId) {
+  const b = (((d.months || {})[key] || {}).bills || {})[cardId];
+  if (!b || typeof b !== "object") return null;
+  const amount = typeof b.amount === "number" && isFinite(b.amount) ? b.amount : undefined;
+  const note = typeof b.note === "string" && b.note.trim() ? b.note.trim() : undefined;
+  return amount === undefined && note === undefined ? null : { amount, note };
+}
+const setAmount = (d, key, cardId) => { const b = billSet(d, key, cardId); return b ? b.amount : undefined; };
+
 /** The statement cycles whose bill falls in month `key` (usually one). */
 export function billsIn(c, key) {
   if (!stmtDay(c)) return [cardCycleDates(c, prevM(key))];
@@ -311,7 +326,8 @@ function cardCycle(d, M, cardId, depth = 0) {
   const ls = linesNoBills(d, M).filter((l) => l.kind === "card" && l.id === cardId);
   const charged = ls.filter((l) => l.flow !== "in").reduce((s, l) => s + val(l), 0);
   const paidIn = ls.filter((l) => l.flow === "in").reduce((s, l) => s + val(l), 0);
-  const prevDue = !card.bank && depth < MAX_CHAIN ? cardCycle(d, prevM(M), cardId, depth + 1).due : 0;
+  const setDue = setAmount(d, M, cardId); // the bill due this cycle, as the statement says
+  const prevDue = card.bank ? 0 : setDue !== undefined ? setDue : depth < MAX_CHAIN ? cardCycle(d, prevM(M), cardId, depth + 1).due : 0;
   const toPrevBill = Math.min(paidIn, prevDue);
   const r = { charged, paidIn, prevDue, toPrevBill, due: Math.max(0, charged - (paidIn - toPrevBill)) };
   m.set(mk, r);
@@ -331,8 +347,9 @@ function cardInstallmentsAhead(d, key, c) {
 }
 
 /**
- * What a card owes at the end of a month: carried over, plus the month's charges (the real amount
- * once entered, otherwise the planned one), less payments onto it and bills paid from a bank.
+ * What a card owes at the end of a month: carried over (or, when this month's bill was set from the
+ * statement, that amount), plus the month's charges (the real amount once entered, otherwise the
+ * planned one), less payments onto it and bills paid from a bank.
  * So it's never below an unpaid bill: the bill plus what's been charged since.
  */
 const CO = new WeakMap();
@@ -342,7 +359,9 @@ function cardOwed(d, key, c, depth = 0) {
   const mk = key + "|" + c.id;
   if (m.has(mk)) return m.get(mk);
   m.set(mk, 0);
-  const before = depth < MAX_CHAIN ? cardOwed(d, prevM(key), c, depth + 1) : 0;
+  // a bill set from the statement is what the card really owed when it was made (earlier unpaid amounts included)
+  const stated = setAmount(d, key, c.id);
+  const before = stated !== undefined ? stated : depth < MAX_CHAIN ? cardOwed(d, prevM(key), c, depth + 1) : 0;
   const moved = linesNoBills(d, key).filter((l) => l.kind === "card" && l.id === c.id && !l.maybe)
     .reduce((s, l) => s + (l.flow === "in" ? -settled(l) : val(l)), 0);
   const bill = lines(d, key).find((l) => l.key === "b:" + c.id); // paid on the bank's side
@@ -414,16 +433,18 @@ function doMonth(d, key, depth) {
     const paid = rows.filter((l) => l.flow === "in").reduce((s, l) => s + val(l), 0); // paid ahead this month
     // the bill due this month: on the bank's side, or carried on the card when it has no bank
     const dues = billsIn(c, key);
-    const last = dues[dues.length - 1];
+    const last = dues[dues.length - 1] || null;
+    const set = billSet(d, key, c.id);
     const line = ls.find((l) => l.key === "b:" + c.id);
     let bill = null;
     if (line) bill = { amount: val(line), left: line.done ? 0 : N(line.remaining), date: line.date || null, done: !!line.done };
-    else if (!c.bank && dues.length) {
-      const amount = dues.reduce((s, b) => s + cardTotal(d, b.cycle, c.id), 0);
-      const settledBy = dues.reduce((s, b) => s + cardCycle(d, nextM(b.cycle), c.id).toPrevBill, 0);
-      if (amount > 0.005) bill = { amount, left: Math.max(0, amount - settledBy), date: last.due, done: amount - settledBy < 0.005 };
+    else if (!c.bank && (dues.length || set)) {
+      const amount = set && set.amount !== undefined ? set.amount : dues.reduce((s, b) => s + cardTotal(d, b.cycle, c.id), 0);
+      const settledBy = set && set.amount !== undefined ? cardCycle(d, key, c.id).toPrevBill // paid onto the card this month
+        : dues.reduce((s, b) => s + cardCycle(d, nextM(b.cycle), c.id).toPrevBill, 0);
+      if (amount > 0.005) bill = { amount, left: Math.max(0, amount - settledBy), date: last ? last.due : null, done: amount - settledBy < 0.005 };
     }
-    if (bill) Object.assign(bill, { statement: last.statement, cycle: last.cycle });
+    if (bill) Object.assign(bill, { statement: last ? last.statement : null, cycle: last ? last.cycle : null, note: set ? set.note || null : null, set: !!set });
     // the next statement still building up (not the one due this month)
     const upcoming = cardCycleDates(c, dues.some((b) => b.cycle === key) ? nextM(key) : key);
     const cm = cardCycle(d, upcoming.cycle, c.id, depth);

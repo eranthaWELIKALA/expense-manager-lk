@@ -2,8 +2,9 @@
 import React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { blankMonth, computeMonth, setStartBalances } from "../../domain";
+import { blankMonth, computeMonth, setCardBills, setStartBalances } from "../../domain";
 import { StartBalancesDialog } from "./StartBalancesDialog";
+import { CardBillDialog } from "./CardBillDialog";
 import { RollDialog } from "./RollDialog";
 import { monthAccounts } from "./accounts";
 
@@ -29,8 +30,8 @@ describe("StartBalancesDialog", () => {
     expect(screen.getByText("250.00 more than expected")).toBeTruthy();
     fireEvent.change(box("Cash"), { target: { value: "800" } });
     expect(screen.getByText("200.00 less than expected")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Save balances" }));
-    expect(onSave).toHaveBeenCalledWith({ "bank:b1": 14250, "cash:w1": 800 });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(onSave).toHaveBeenCalledWith({ counted: { "bank:b1": 14250, "cash:w1": 800 }, bills: {} });
   });
 
   it("starts from balances already counted, and clearing one goes back to what's expected", () => {
@@ -40,8 +41,8 @@ describe("StartBalancesDialog", () => {
     expect(box("Main").value).toBe("13,900");
     expect(screen.getByText("100.00 less than expected")).toBeTruthy();
     fireEvent.change(box("Main"), { target: { value: "" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save balances" }));
-    expect(onSave).toHaveBeenCalledWith({ "bank:b1": null });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(onSave).toHaveBeenCalledWith({ counted: { "bank:b1": null }, bills: {} });
   });
 
   it("in the plan's first month, expects a bank's balance from Setup", () => {
@@ -71,5 +72,71 @@ describe("a correction in the account", () => {
     expect(main.opening + main.inSum - main.outSum).toBeCloseTo(main.closing);
     const none = monthAccounts(plan, computeMonth(plan, "2026-11"), "2026-11").banks[0];
     expect(none.rows.some((r) => r.origin === "adjust")).toBe(false);
+  });
+});
+
+/* Dec is the plan's first month: the Nov statement of the Visa (due 16 Dec) isn't known. */
+const first = {
+  v: 6, active: "2026-12", start: "2026-12",
+  banks: [{ id: "b1", name: "Main", opening: 0 }], incomes: [], wallets: [], templates: [], installments: [],
+  cards: [{ id: "c1", name: "Visa", bank: "b1", statementDay: 25 }],
+  months: { "2026-12": blankMonth() },
+};
+
+describe("card bills in the starting balances", () => {
+  it("lists each card's bill, and saves what the statement says with a note", () => {
+    const onSave = vi.fn();
+    render(<StartBalancesDialog plan={first} monthKey="2026-12" onSave={onSave} onClose={() => {}} />);
+    expect(screen.getByText("Nov statement · pay by 16 Dec · from Main")).toBeTruthy();
+    expect(screen.queryByLabelText("Visa: note")).toBeNull(); // only once there's an amount
+    fireEvent.change(screen.getByLabelText("Visa: bill to pay in Dec 2026"), { target: { value: "48250.50" } });
+    fireEvent.change(screen.getByLabelText("Visa: note"), { target: { value: "incl. 1,200 interest" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(onSave).toHaveBeenCalledWith({ counted: {}, bills: { c1: { amount: 48250.5, note: "incl. 1,200 interest" } } });
+  });
+
+  it("starts from a bill already set; clearing it goes back to the plan's figure", () => {
+    const onSave = vi.fn();
+    render(<StartBalancesDialog plan={setCardBills(first, "2026-12", { c1: { amount: 900, note: "fee" } })} monthKey="2026-12" onSave={onSave} onClose={() => {}} />);
+    expect(screen.getByLabelText("Visa: note").value).toBe("fee");
+    fireEvent.change(screen.getByLabelText("Visa: bill to pay in Dec 2026"), { target: { value: "" } });
+    fireEvent.change(screen.getByLabelText("Visa: note"), { target: { value: "" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(onSave).toHaveBeenCalledWith({ counted: {}, bills: { c1: null } });
+  });
+});
+
+describe("CardBillDialog", () => {
+  /* Nov–Dec: 1,000 charged on the Visa in Nov is Dec's bill; Nov's own bill (the Oct statement, 800) is unpaid. */
+  const later = setCardBills({
+    ...first, start: "2026-11", months: {
+      "2026-11": { ...blankMonth(), extra: [{ id: "x1", name: "Shop", amount: 1000, kind: "card", id2: "c1", flow: "out", date: "2026-11-10" }], ov: { "x:x1": { done: true } } },
+      "2026-12": blankMonth(),
+    },
+  }, "2026-11", { c1: { amount: 800 } });
+
+  it("starts on the plan's figure, offers last month's unpaid bill, and saves the amount with a note", () => {
+    const onSave = vi.fn();
+    render(<CardBillDialog plan={later} monthKey="2026-12" cardId="c1" onSave={onSave} onClose={() => {}} />);
+    expect(screen.getByLabelText("Amount to pay").value).toBe("1,000");
+    expect(screen.getByText("The plan works out 1,000.00 from what's on the card in Nov 2026.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "add it to this bill" }));
+    expect(screen.getByLabelText("Amount to pay").value).toBe("1,800");
+    expect(screen.getByLabelText("Note").value).toBe("incl. 800.00 left unpaid from Nov 2026");
+    fireEvent.click(screen.getByRole("button", { name: "Save bill" }));
+    expect(onSave).toHaveBeenCalledWith("c1", { amount: 1800, note: "incl. 800.00 left unpaid from Nov 2026" });
+  });
+
+  it("keeps just a note when the amount is the plan's, and can go back to the plan's figure", () => {
+    const onSave = vi.fn();
+    const { unmount } = render(<CardBillDialog plan={later} monthKey="2026-12" cardId="c1" onSave={onSave} onClose={() => {}} />);
+    expect(screen.queryByRole("button", { name: "Use the plan's figure" })).toBeNull();
+    fireEvent.change(screen.getByLabelText("Note"), { target: { value: "checked" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save bill" }));
+    expect(onSave).toHaveBeenLastCalledWith("c1", { note: "checked" });
+    unmount();
+    render(<CardBillDialog plan={setCardBills(later, "2026-12", { c1: { note: "checked" } })} monthKey="2026-12" cardId="c1" onSave={onSave} onClose={() => {}} />);
+    fireEvent.click(screen.getByRole("button", { name: "Use the plan's figure" }));
+    expect(onSave).toHaveBeenLastCalledWith("c1", null);
   });
 });

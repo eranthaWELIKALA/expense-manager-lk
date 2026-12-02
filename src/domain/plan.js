@@ -16,10 +16,12 @@
               (auto: deducted automatically — counts as paid once its due day passes; type: absent = an installment)
    @typedef {{ov:Object<string,{plan?:number, actual?:number|null, done?:boolean, removed?:boolean, via?:Via}>,
               extra:{id:string, name:string, amount:number, kind:string, id2:string, flow?:string}[],
-              adjust:Object<string,number>, opening?:Object<string,number>, checked?:boolean}} MonthState
+              adjust:Object<string,number>, opening?:Object<string,number>, checked?:boolean,
+              bills?:Object<string,{amount?:number, note?:string}>}} MonthState
               (opening: "bank:<id>" / "cash:<id>" → what was really there when the month started — the
                month starts from it whatever the month before hands across; adjust: older corrections, added
-               to what's handed across; checked: the starting balances were looked at — no reminder)
+               to what's handed across; checked: the starting balances were looked at — no reminder;
+               bills: card id → the bill due this month as the statement says (amount) and why (note))
    @typedef {{v:number, active:string, start:string,
               banks:Bank[], incomes:Income[], wallets:Wallet[], cards:Card[], templates:Template[], installments:Installment[],
               months:Object<string,MonthState>}} Plan
@@ -27,8 +29,9 @@
 */
 
 import { uid } from "./ids";
-import { blankMonth, computeMonth, lines } from "./ledger";
-import { currentMonthKey, isDateISO, isMonthKey, mDiff, nextM } from "./months";
+import { billSet, billsIn, blankMonth, cardTotal, computeMonth, lines } from "./ledger";
+import { currentMonthKey, isDateISO, isMonthKey, mDiff, nextM, prevM } from "./months";
+import { N } from "./format";
 import { normalizeLog } from "./history";
 import { canApplyToOneMonth, pastBefore, versionedChanges } from "./versions";
 
@@ -147,7 +150,25 @@ function countedOf(M) {
     if (Object.keys(opening).length) out.opening = opening;
   }
   if (M.checked === true) out.checked = true;
+  if (isObj(M.bills)) {
+    const bills = {};
+    for (const [id, b] of Object.entries(M.bills)) {
+      if (!isObj(b)) continue;
+      const one = cleanBill(b);
+      if (one) bills[id] = one;
+    }
+    if (Object.keys(bills).length) out.bills = bills;
+  }
   return out;
+}
+
+const NOTE_MAX = 120;
+/** A card bill as stored: an amount (0 or more, to the cent) and/or a note; null when neither. */
+function cleanBill(b) {
+  const out = {};
+  if (typeof b.amount === "number" && isFinite(b.amount) && b.amount >= 0) out.amount = Math.round(b.amount * 100) / 100;
+  if (typeof b.note === "string" && b.note.trim()) out.note = b.note.trim().slice(0, NOTE_MAX);
+  return Object.keys(out).length ? out : null;
 }
 
 const VIA_KINDS = new Set(["bank", "cash", "card"]);
@@ -452,8 +473,54 @@ export function markStartChecked(d, mk) {
 /** Whether month `mk`'s starting balances still need a look (it's started and nobody has checked them). */
 export const needsStartCheck = (d, mk) => {
   const M = d.months[mk];
-  return !!M && !M.checked && !(M.opening && Object.keys(M.opening).length) && !(M.adjust && Object.keys(M.adjust).length);
+  const some = (o) => !!(o && Object.keys(o).length);
+  return !!M && !M.checked && !some(M.opening) && !some(M.adjust) && !some(M.bills);
 };
+
+/**
+ * Each card's bill in month `mk`: the statement it's for (`cycle`, its `statement` and pay-by `due`
+ * dates — null when no statement falls due this month), what the plan works out (`planned`, from what's
+ * recorded on the card), what you set from the statement (`set`: {amount?, note?} or null), what's to
+ * pay (`amount`), whether the statement's month is in the plan (`known`), and what's still unpaid of
+ * last month's bill (`unpaidBefore`). Cards with no statement due and nothing set are left out.
+ */
+export function cardBills(d, mk) {
+  const pk = prevM(mk);
+  const before = d.months[pk] ? computeMonth(d, pk).cards : [];
+  return (d.cards || []).map((c) => {
+    const dues = billsIn(c, mk);
+    const set = billSet(d, mk, c.id);
+    if (!dues.length && !set) return null;
+    const last = dues[dues.length - 1] || null;
+    const planned = dues.reduce((s, b) => s + cardTotal(d, b.cycle, c.id), 0);
+    const prev = before.find((x) => x.o.id === c.id);
+    return {
+      key: "card:" + c.id, o: c, cycle: last ? last.cycle : null, statement: last ? last.statement : null, due: last ? last.due : null,
+      planned, set, amount: set && set.amount !== undefined ? set.amount : planned,
+      known: dues.length > 0 && dues.every((b) => !!d.months[b.cycle]),
+      unpaidBefore: prev && prev.bill ? N(prev.bill.left) : 0,
+    };
+  }).filter(Boolean);
+}
+
+/**
+ * Set cards' bills in month `mk` from their statements: `bills` maps a card id to {amount?, note?}
+ * (amount: what the statement says to pay; note: why it differs), or to null to go back to the plan's
+ * figure. Cards left out stay as they are.
+ */
+export function setCardBills(d, mk, bills) {
+  const ids = Object.keys(bills || {});
+  if (!ids.length) return d;
+  const opened = openMonth(d, mk);
+  const M = monthOf(opened, mk);
+  const next = { ...(M.bills || {}) };
+  for (const id of ids) {
+    const b = bills[id] && isObj(bills[id]) ? cleanBill(bills[id]) : null;
+    if (b) next[id] = b; else delete next[id];
+  }
+  const { bills: _b, ...rest } = M;
+  return withMonth(opened, mk, { ...rest, ...(Object.keys(next).length ? { bills: next } : {}) });
+}
 
 export const addItem = (d, coll, item) => ({ ...d, [coll]: [...d[coll], item] });
 export const updateItem = (d, coll, id, patch) => ({ ...d, [coll]: d[coll].map((x) => (x.id === id ? { ...x, ...patch } : x)) });

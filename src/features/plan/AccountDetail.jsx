@@ -15,7 +15,7 @@ const LOCKED_HINT = { bank: "Comes from elsewhere — change it at the source", 
  * Right column of the month view: one account's lines, or (account = null)
  * every open line across accounts. `openRows` = [{line, account}] for that view.
  */
-export function AccountDetail({ account, openRows, autoOpen = 0, hideAuto = false, onHideAuto, onPayCard, onStartBalance, actions, onPayments, openOnly, onOpenOnly, nextLabel }) {
+export function AccountDetail({ account, openRows, autoOpen = 0, hideAuto = false, onHideAuto, onPayCard, onSetBill, onStartBalance, actions, onPayments, openOnly, onOpenOnly, nextLabel }) {
   let head, stats, body;
   if (!account) {
     const toPay = openRows.filter((r) => r.line.flow === "out").reduce((s, r) => s + val(r.line), 0);
@@ -43,7 +43,8 @@ export function AccountDetail({ account, openRows, autoOpen = 0, hideAuto = fals
       badges: <>{a.kind === "cash" && <Badge tone="brass">cash</Badge>}{card && a.late && <Badge tone="flag">bill overdue</Badge>}{card && a.overLimit && <Badge tone="flag">over limit</Badge>}{card && a.over && <Badge tone="flag">over plan</Badge>}{a.short && <Badge tone="flag">short</Badge>}</>,
       note: card
         ? <>{!a.o.bank ? "No bank set — pay it from any bank with Move money" : <>Bills <b>{a.bankName}</b></>}
-          {stmtDay(a.o) ? ` · statement on the ${ordinal(stmtDay(a.o))}, pay within ${payDays(a.o)} days` : a.o.dueDay ? " · pay by the " + ordinal(a.o.dueDay) : ""}{a.note ? " · " + a.note : ""}</>
+          {stmtDay(a.o) ? ` · statement on the ${ordinal(stmtDay(a.o))}, pay within ${payDays(a.o)} days` : a.o.dueDay ? " · pay by the " + ordinal(a.o.dueDay) : ""}{a.note ? " · " + a.note : ""}
+          {a.bill && a.bill.note ? <><br />Bill note: {a.bill.note}</> : null}</>
         : a.note,
     };
     stats = card
@@ -90,6 +91,9 @@ export function AccountDetail({ account, openRows, autoOpen = 0, hideAuto = fals
             <button type="button" aria-pressed={!hideAuto} className={cx(!hideAuto && "on")} onClick={() => onHideAuto(false)}>All</button>
             <button type="button" aria-pressed={hideAuto} className={cx(hideAuto && "on")} onClick={() => onHideAuto(true)}>Hide auto-debits</button>
           </div>
+        )}
+        {account && account.kind === "card" && onSetBill && (
+          <Button size="sm" onClick={() => onSetBill(account.o.id)} title="Set this month's bill from the statement, with a note">Set bill</Button>
         )}
         {account && account.kind === "card" && onPayCard && (
           <Button size="sm" variant="primary" onClick={() => onPayCard(account.o.id)}>Pay card</Button>

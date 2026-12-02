@@ -13,6 +13,7 @@ export function LineHeader({ showBalance = true }) {
 }
 
 const ADJUST_HINT = "The gap between what last month handed across and what was really there — change it with Starting balance";
+const BILL_HINT = "From the card's statement — change it with Set bill on the card";
 
 const Dot = ({ ratio, neg }) => (
   <span className="dot" style={{ background: neg ? "var(--flag)" : ratio > 0.4 ? "var(--jade)" : ratio > 0.15 ? "var(--brass)" : "var(--flag)" }} />
@@ -49,7 +50,7 @@ export function LineRow({ line, balanceBase, showBalance = true, lockedHint, act
       </span>
       <span className="nums">
         <AmountInput className="plan" value={line.plan} readOnly={ro || line.locked}
-          title={line.origin === "adjust" ? ADJUST_HINT : line.locked ? lockedHint : "Planned"} aria-label={line.label + " planned"}
+          title={line.origin === "adjust" ? ADJUST_HINT : line.origin === "bill" ? BILL_HINT : line.locked ? lockedHint : "Planned"} aria-label={line.label + " planned"}
           onChange={(v) => actions.set(line.key, "plan", v)} />
         <AmountInput className="act" value={line.actual} readOnly={ro || fixed || !!line.portions}
           title={line.origin === "adjust" ? ADJUST_HINT : line.portions ? "Paid in parts — tick it or use Record payment to add more" : undefined} aria-label={line.label + " actual"}

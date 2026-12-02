@@ -315,3 +315,6 @@
   .bcol[data-tip]:hover::after,.bcol[data-tip]:focus-visible::after{right:auto;left:0}
   .bpays .run{display:none}
 }
+.crry-g{border-bottom:1px solid var(--line2)}
+.crry-g .crry{border-bottom:0}
+.crry-g .crry-note{width:100%;margin:0 0 9px;padding:6px 8px;font-size:12.5px}
