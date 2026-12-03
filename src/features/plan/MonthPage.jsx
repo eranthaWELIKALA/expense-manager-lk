@@ -1,6 +1,6 @@
 import React, { useCallback, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { Banner, Button, StatCard } from "../../components/ui";
+import { Banner, Button, SplitStat, StatCard } from "../../components/ui";
 import { useProfile } from "../../contexts/ProfileContext";
 import { useToast } from "../../contexts/ToastContext";
 import { useConfirm } from "../../contexts/ConfirmContext";
@@ -126,6 +126,18 @@ export default function MonthPage() {
         toast.info("Correction removed.");
         return;
       }
+      if (/^wi?:/.test(key)) { // a planned cash withdrawal: both sides go
+        const w = plan.wallets.find((x) => x.id === key.slice(key.indexOf(":") + 1));
+        const ok = await confirm({
+          title: `Remove the withdrawal into “${w ? w.name : "cash"}” from ${mLabel(mk)}?`,
+          message: `It comes out of the bank and the cash pot both, in ${mLabel(mk)} only. Record cash you really took out with Move money → Get cash.`,
+          confirmLabel: "Remove from month",
+        });
+        if (!ok) return;
+        update((d) => removeLine(d, mk, key), { label: `Removed the withdrawal into “${w ? w.name : "cash"}” from ${mShort(mk)}` });
+        toast.info(`Withdrawal removed from ${mLabel(mk)}.`);
+        return;
+      }
       const oneOff = key.startsWith("x:"), part = key.startsWith("p:");
       const ok = await confirm({
         danger: true,
@@ -201,7 +213,7 @@ export default function MonthPage() {
   const payLine = paying && (paying.month === mk ? month.ls : lines(plan, paying.month)).find((l) => l.key === paying.key);
   const closeViewing = useCallback(() => setViewing(null), []);
   const nextLabel = mShort(nextM(mk));
-  const overPlan = month.spent > month.planned;
+  const overPlan = month.paidOut + month.toPay > month.planned + 0.5; // all this month's spending, paid or not, against the plan
 
   const accounts = useMemo(() => monthAccounts(plan, month, mk), [plan, month, mk]);
   const allAccounts = [...accounts.banks, ...accounts.wallets, ...accounts.cards];
@@ -246,9 +258,6 @@ export default function MonthPage() {
   const autoOpen = openRows.filter((r) => r.line.auto).length;
   const tickRows = hideAuto ? openRows.filter((r) => !r.line.auto) : openRows;
   const current = selected === "open" ? null : allAccounts.find((a) => a.key === selected) || allAccounts[0] || null;
-  const salaries = month.ls.filter((l) => l.origin === "salary");
-  const routeTotal = month.spentDirect + month.spentCash + month.spentCard + month.toChoose || 1;
-  const pct = (v) => (Math.max(0, v) / routeTotal) * 100 + "%";
 
   return (
     <>
@@ -265,25 +274,31 @@ export default function MonthPage() {
       )}
 
       <div className="stats">
-        <StatCard highlight label={`Left in ${plan.banks.length} bank${plan.banks.length === 1 ? "" : "s"}`} value={fmt(month.inBank)}
-          sub={`${fmt(month.inCash)} cash` + (month.short.length ? ` · ${month.short.length} short` : "")
-            + (month.toChoose > 0.005 ? ` · ${fmt(month.toChoose)} more to pay from any account` : "")} />
-        <StatCard label={month.otherIn > 0.005 ? "Money in" : "Salaries in"} value={fmt(month.earned + month.otherIn)}
-          sub={(salaries.length ? `${salaries.filter((l) => l.done).length} of ${salaries.length} salaries received` : "No salaries yet")
-            + (month.otherIn > 0.005 ? ` · ${fmt(month.otherIn)} other` : "")} />
-        <StatCard label="Spent" value={fmt(month.spent)} subTone={overPlan ? "neg" : "pos"}
-          sub={(month.paidBack > 0.005 ? `${fmt(month.paidBack)} paid back · ` : "")
-            + (Math.abs(month.spent - month.planned) < 1 ? "On plan" : `${fmt(Math.abs(month.spent - month.planned))} ${overPlan ? "over" : "under"} plan`)}>
-          <div className="route" role="img" aria-label={`Direct ${fmt(month.spentDirect)}, cash ${fmt(month.spentCash)}, card ${fmt(month.spentCard)}`
-            + (month.toChoose > 0.005 ? `, any account ${fmt(month.toChoose)}` : "")}>
-            <i className="d" style={{ width: pct(month.spentDirect) }} /><i className="c" style={{ width: pct(month.spentCash) }} /><i className="k" style={{ width: pct(month.spentCard) }} />
-            {month.toChoose > 0.005 && <i className="a" style={{ width: pct(month.toChoose) }} />}
-          </div>
-          <div className="route-k" aria-hidden><span className="d">Direct {fmt(month.spentDirect)}</span><span className="c">Cash {fmt(month.spentCash)}</span><span className="k">Card {fmt(month.spentCard)}</span>
-            {month.toChoose > 0.005 && <span className="a">Any {fmt(month.toChoose)}</span>}</div>
-        </StatCard>
+        <SplitStat highlight label={`In ${plan.banks.length} bank${plan.banks.length === 1 ? "" : "s"}`}
+          done={fmt(month.inBankNow)} doneLabel="now — what's ticked off"
+          left={fmt(month.inBank)} leftLabel="at month end"
+          sub={`Cash ${fmt(month.inCashNow)} now · ${fmt(month.inCash)} at month end`
+            + (month.short.length ? ` · ${month.short.length} short by month end` : "")} />
+        <SplitStat tone="jade" label="Money in"
+          done={fmt(month.received)} doneLabel="received"
+          left={fmt(month.toReceive)} leftLabel="still to come"
+          ratio={month.received + month.toReceive > 0.005 ? month.received / (month.received + month.toReceive) : undefined}
+          barLabel={`${fmt(month.received)} received of ${fmt(month.received + month.toReceive)} expected`}
+          sub={month.incomeLines ? (month.incomeDone === month.incomeLines ? "All received" : `${month.incomeDone} of ${month.incomeLines} received`) + ` · ${fmt(month.received + month.toReceive)} expected` : "Nothing expected"} />
+        <SplitStat tone="brass" label="Spending"
+          done={fmt(month.paidOut)} doneLabel="paid"
+          left={fmt(month.toPay)} leftLabel="still to pay"
+          ratio={month.paidOut + month.toPay > 0.005 ? month.paidOut / (month.paidOut + month.toPay) : undefined}
+          barLabel={`${fmt(month.paidOut)} paid of ${fmt(month.paidOut + month.toPay)}`}
+          subTone={overPlan ? "neg" : undefined}
+          sub={`${fmt(month.paidOut + month.toPay)} in all`
+            + (Math.abs(month.paidOut + month.toPay - month.planned) < 1 ? " · on plan" : ` · ${fmt(Math.abs(month.paidOut + month.toPay - month.planned))} ${overPlan ? "over" : "under"} plan`)
+            + (month.paidBack > 0.005 ? ` · ${fmt(month.paidBack)} came back` : "")
+            + (month.toChoose > 0.005 ? ` · ${fmt(month.toChoose)} of it from any account` : "")} />
         <StatCard label="Still to tick" value={`${openRows.length} line${openRows.length === 1 ? "" : "s"}`}
-          sub={`across ${new Set(openRows.map((r) => r.account.key)).size} accounts · ${fmt(month.billsNext)} card bills in ${nextLabel}`} />
+          sub={`across ${new Set(openRows.map((r) => r.account.key)).size} accounts`
+            + (month.billsLeft > 0.005 ? ` · ${fmt(month.billsLeft)} card bills to pay` : "")
+            + ` · ${fmt(month.billsNext)} card bills in ${nextLabel}`} />
       </div>
 
       {canEdit && mk === currentMonthKey() && needsStartCheck(plan, mk) && (

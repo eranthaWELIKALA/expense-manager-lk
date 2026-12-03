@@ -2,7 +2,7 @@ import React, { useEffect } from "react";
 import { Combobox, Field, FormModal, Segmented, Select } from "../../components/ui";
 import { useForm } from "../../hooks/useForm";
 import {
-  defaultDateFor, fmt, isMonthKey, mLabel, mShort, numOr, computeMonth, paidSpending, statementName, val, viaLabel,
+  defaultDateFor, fmt, isMonthKey, mLabel, mShort, numOr, computeMonth, paidSpending, statementName, val, viaLabel, walletBanks,
 } from "../../domain";
 import { validateAmount, validateDate, validateMonth } from "../../lib/validation";
 import { DateField, MoneyField, MonthField, TextField, dateRule, minDateFor, monthChoices, statementHint } from "./fields";
@@ -21,13 +21,25 @@ const OUTSIDE = "outside";
 const ref = (s) => { if (!s || s === OUTSIDE) return null; const [kind, id] = s.split("|"); return { kind, id }; };
 const options = (kind, list) => list.map((x) => <option key={x.id} value={kind + "|" + x.id}>{x.name}</option>);
 
+/** The banks a cash pot ("cash|<id>") is taken out of, its first one first. */
+const potBanks = (plan, pot) => {
+  const r = ref(pot), w = r && r.kind === "cash" && plan.wallets.find((x) => x.id === r.id);
+  return w ? walletBanks(plan, w) : [];
+};
+/** `current` ("bank|<id>") if cash pot `pot` is taken out of it, else the pot's first bank (or `current` when it has none). */
+const potBank = (plan, pot, current) => {
+  const ids = potBanks(plan, pot);
+  return !ids.length || ids.some((id) => "bank|" + id === current) ? current : "bank|" + ids[0];
+};
+
 /** Sensible starting accounts for each kind. */
 function defaults(plan, kind) {
   const b0 = plan.banks[0], b1 = plan.banks[1] || plan.banks[0], w0 = plan.wallets[0], c0 = plan.cards[0];
   const bank = (b) => (b ? "bank|" + b.id : "");
+  const pot = w0 ? "cash|" + w0.id : "";
   switch (kind) {
-    case "cash": return { from: bank(b0), to: w0 ? "cash|" + w0.id : "" };
-    case "deposit": return { from: w0 ? "cash|" + w0.id : "", to: bank(b0) };
+    case "cash": return { from: potBank(plan, pot, bank(b0)), to: pot };
+    case "deposit": return { from: pot, to: potBank(plan, pot, bank(b0)) };
     case "bank": return { from: bank(b0), to: bank(b1 !== b0 ? b1 : null) };
     case "card": return { from: bank(plan.banks.find((b) => b.id === c0?.bank) || b0), to: c0 ? "card|" + c0.id : "" };
     default: return { from: OUTSIDE, to: bank(b0) || (w0 ? "cash|" + w0.id : "") }; // money in / money back
@@ -124,9 +136,22 @@ export function TransferModal({ plan, monthKey, initialKind = "cash", initialTo,
   const pickFor = (o) => form.setValues((vals) => ({ ...vals, forLine: o.value, forText: o.label, to: o.line.kind + "|" + o.line.id }));
 
   const banks = options("bank", plan.banks), wallets = options("cash", plan.wallets), cards = options("card", plan.cards);
-  const pick = (name, label, options, { hint } = {}) => (
+  /** Banks for cash pot `pot`: the ones it's taken out of first, then the others. */
+  const potBankOptions = (pot) => {
+    const mine = potBanks(plan, pot);
+    if (!mine.length || mine.length === plan.banks.length) return banks;
+    const w = plan.wallets.find((x) => "cash|" + x.id === pot);
+    return [...group(`${w.name} is taken out of`, options("bank", mine.map((id) => plan.banks.find((b) => b.id === id)))),
+      ...group("Other banks", options("bank", plan.banks.filter((b) => !mine.includes(b.id))))];
+  };
+  /** Pick another cash pot: its bank goes with it (`side`: the bank field), unless it's one of the pot's own. */
+  const pickPot = (name, side) => (e) => {
+    const pot = e.target.value;
+    form.setValues((vals) => ({ ...vals, [name]: pot, [side]: potBank(plan, pot, vals[side]) }));
+  };
+  const pick = (name, label, options, { hint, onChange } = {}) => (
     <Field label={label} error={form.errors[name]} hint={hint}>
-      <Select value={v[name] || ""} onChange={form.set(name)}>
+      <Select value={v[name] || ""} onChange={onChange || form.set(name)}>
         {!v[name] && <option value="">Choose…</option>}
         {options}
       </Select>
@@ -165,8 +190,8 @@ export function TransferModal({ plan, monthKey, initialKind = "cash", initialTo,
         </Field>
       )}
       <div className="form-grid">
-        {v.kind === "cash" && <>{pick("from", "From bank", banks)}{pick("to", "Into cash", wallets)}</>}
-        {v.kind === "deposit" && <>{pick("from", "From cash", wallets)}{pick("to", "Into bank", banks)}</>}
+        {v.kind === "cash" && <>{pick("from", "From bank", potBankOptions(v.to))}{pick("to", "Into cash", wallets, { onChange: pickPot("to", "from") })}</>}
+        {v.kind === "deposit" && <>{pick("from", "From cash", wallets, { onChange: pickPot("from", "to") })}{pick("to", "Into bank", potBankOptions(v.from))}</>}
         {v.kind === "bank" && <>{pick("from", "From bank", banks)}{pick("to", "Into bank", banks)}</>}
         {v.kind === "card" && <>{pick("to", "Card", cards)}{pick("from", "Paid from bank", banks)}</>}
         {v.kind === "in" && pick("to", "Into", [...group("Banks", banks), ...group("Cash", wallets)])}

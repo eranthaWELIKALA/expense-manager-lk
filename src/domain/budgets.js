@@ -1,10 +1,10 @@
-/* Budgets, and bills paid in parts: the payments that made them up — when, how much and from
-   which account — for the Budgets view and the payments dialog on the Month page.
+/* Budgets, monthly bills, and lines paid in parts: the payments that made them up — when, how much
+   and from which account — for the Budgets view and the payments dialog on the Month page.
    Everything is read off the month's lines (ledger.js), so it always agrees with the balances. */
 
 import { N } from "./format";
 import { lines, statementName, stmtDay, val } from "./ledger";
-import { isDateISO, mDiff, monthRange, prevM, todayISO } from "./months";
+import { dateInMonth, isDateISO, mDiff, monthRange, prevM, todayISO } from "./months";
 
 const viaKey = (v) => v.kind + "|" + v.id;
 const sameVia = (a, b) => a.kind === b.kind && a.id === b.id;
@@ -111,22 +111,34 @@ export function paymentSummary(d, mk, line, today = todayISO()) {
 }
 
 /**
- * Month `mk`'s budgets and its other lines paid in parts, each as a paymentSummary, with totals for
- * the budgets. What-ifs are left out. `history` adds each budget's spending over the last 6 months.
+ * Month `mk`'s spending plan, each line as a paymentSummary: its budgets (spent in several payments),
+ * its bills (the other monthly items, paid at once or in parts, each with the date it's due and
+ * whether that's `late`), and every line paid in parts (for the payments that made it up). Totals
+ * are across the budgets and bills: `left` is what's still to pay on the open ones, `budgetLeft`
+ * the open budgets' share of it. What-ifs are left out. `history` adds each budget's spending over
+ * the last 6 months.
  */
 export function budgetView(d, mk, { today = todayISO(), history = true } = {}) {
   const ls = lines(d, mk).filter((l) => !l.maybe && l.flow === "out");
   const budgets = ls.filter((l) => l.budget).map((l) => ({
     ...paymentSummary(d, mk, l, today), ...(history ? { history: spendingHistory(d, mk, l.key) } : {}),
   }));
+  const bills = ls.filter((l) => !l.budget && l.origin === "recurring").map((l) => {
+    const s = paymentSummary(d, mk, l, today);
+    const due = l.day ? dateInMonth(mk, l.day) : null;
+    return { ...s, due, late: !!due && !s.closed && due < today };
+  });
   const parts = ls.filter((l) => !l.budget && l.portions).map((l) => paymentSummary(d, mk, l, today));
-  const total = (f) => budgets.reduce((s, b) => s + f(b), 0);
+  const all = [...budgets, ...bills];
+  const sum = (list, f) => list.reduce((s, b) => s + f(b), 0);
+  const open = (b) => (b.closed ? 0 : b.left); // a closed one has nothing more to pay, even if it came in under
   const range = monthRange(mk);
   return {
-    month: mk, budgets, parts, range,
+    month: mk, budgets, bills, parts, range,
     totals: {
-      plan: total((b) => b.plan), spent: total((b) => b.spent), left: total((b) => b.left),
-      over: budgets.filter((b) => b.over).length, payments: total((b) => b.payments.length),
+      plan: sum(all, (b) => b.plan), spent: sum(all, (b) => b.spent), left: sum(all, open), budgetLeft: sum(budgets, open),
+      over: budgets.filter((b) => b.over).length, payments: sum(all, (b) => b.payments.length),
+      billsPaid: bills.filter((b) => b.closed).length, billsLate: bills.filter((b) => b.late).length,
       ...timing(range, today), // the month, for the page as a whole
     },
   };

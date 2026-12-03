@@ -1,7 +1,8 @@
 import React, { useState } from "react";
-import { Badge, Button, EmptyState, cx } from "../../components/ui";
+import { Badge, Button, EmptyState, ListBar, NoMatch, Pager, Tabs, cx } from "../../components/ui";
 import { useProfile } from "../../contexts/ProfileContext";
 import { LOG_MAX } from "../../domain";
+import { useListView } from "../../hooks/useListView";
 import { useUndo } from "./useUndo";
 
 /* What kind of change a log entry is, read from its label (see the `label`s passed to update()). */
@@ -40,7 +41,6 @@ export default function HistoryPage() {
   const { data: plan, canEdit } = useProfile();
   const undo = useUndo();
   const [filter, setFilter] = useState("all");
-  const [q, setQ] = useState("");
   const log = plan.log || [];
   // an undo reverts its target and everything between it and the undo
   const undone = new Set();
@@ -49,12 +49,13 @@ export default function HistoryPage() {
     for (let j = i + 1; target > i && j <= target; j++) undone.add(log[j].id);
   });
 
-  const needle = q.trim().toLowerCase();
+  const entries = log.map((e, i) => ({ e, i, kind: kindOf(e.label) }));
+  const counts = Object.fromEntries(FILTERS.map((f) => [f.id, f.id === "all" ? log.length : entries.filter((x) => x.kind.id === f.id).length]));
+  const list = useListView(filter === "all" ? entries : entries.filter((x) => x.kind.id === filter), {
+    text: (x) => x.e.label + " " + (x.e.by || ""), pageSize: 20, reset: filter,
+  });
   const days = [];
-  log.forEach((e, i) => {
-    const kind = kindOf(e.label);
-    if (filter !== "all" && kind.id !== filter) return;
-    if (needle && !e.label.toLowerCase().includes(needle)) return;
+  list.rows.forEach(({ e, i, kind }) => {
     const d = new Date(e.at);
     const key = isNaN(d) ? "?" : dayKey(d);
     let day = days[days.length - 1];
@@ -77,21 +78,12 @@ export default function HistoryPage() {
         )}
       </div>
 
-      <div className="tabbar">
-        <div className="mseg" role="group" aria-label="Show">
-          {FILTERS.map((f) => (
-            <button key={f.id} type="button" aria-pressed={filter === f.id} className={cx(filter === f.id && "on")} onClick={() => setFilter(f.id)}>{f.label}</button>
-          ))}
-        </div>
-        <label className="accs-find hist-find">
-          <span className="sr-only">Search changes</span>
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden><circle cx="11" cy="11" r="7" /><path d="M20 20l-3.5-3.5" /></svg>
-          <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search changes" />
-        </label>
-      </div>
+      <ListBar view={list} search="Search changes" minSearch={0}
+        tabs={<Tabs label="Show" value={filter} onChange={setFilter} tabs={FILTERS.map((f) => ({ value: f.id, label: f.label, count: counts[f.id] }))} />} />
 
       <section className="hist" aria-label="Changes">
-        {days.length === 0 && <EmptyState>{log.length === 0 ? "No changes recorded yet." : "No changes match."}</EmptyState>}
+        {log.length === 0 && <EmptyState>No changes recorded yet.</EmptyState>}
+        {log.length > 0 && list.total === 0 && <NoMatch query={list.query} onClear={() => { list.setQuery(""); setFilter("all"); }}>{list.query ? undefined : "No changes of this kind."}</NoMatch>}
         {days.map((day) => (
           <div key={day.key} role="group" aria-label={day.label}>
             <div className="hist-day">{day.label}</div>
@@ -113,6 +105,7 @@ export default function HistoryPage() {
           </div>
         ))}
       </section>
+      <Pager view={list} noun="changes" label="History pages" />
     </>
   );
 }

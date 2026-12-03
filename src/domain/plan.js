@@ -4,7 +4,9 @@
    @typedef {{id:string, name:string, note?:string, opening:number}} Bank
    @typedef {{id:string, name:string, active?:boolean, variable?:boolean, splits:{bank:string, amount:number}[], past?:object[]}} Income
               (variable: the amount differs each month — `splits` is the estimate; past: see versions.js)
-   @typedef {{id:string, name:string, from:string, amount:number}} Wallet
+   @typedef {{id:string, name:string, banks:string[], from:string, amount:number, past?:object[]}} Wallet
+              (banks: the banks cash is taken out of, `from` the first of them; amount: a withdrawal planned
+               every month — older plans only, 0 when there's none: cash comes in with Get cash)
    @typedef {{id:string, name:string, bank:string, note?:string, limit?:number, dueDay?:number}} Card
               (limit: credit limit; dueDay: day of the month the bill must be paid by)
    @typedef {{id:string, name:string, amount:number, via:Via, flow:"out"|"in"|"move", to?:string, active?:boolean, budget?:boolean,
@@ -33,7 +35,7 @@ import { billSet, billsIn, blankMonth, cardTotal, computeMonth, hasAccount, line
 import { currentMonthKey, isDateISO, isMonthKey, mDiff, nextM, prevM } from "./months";
 import { N } from "./format";
 import { normalizeLog } from "./history";
-import { canApplyToOneMonth, pastBefore, versionedChanges } from "./versions";
+import { canApplyToOneMonth, pastBefore, versionAt, versionedChanges } from "./versions";
 
 /* v6: the month a payment, transfer or income is in is the one picked for it, whatever its date.
    Months are calendar months: a month start day and months with their own dates (v5) are gone. */
@@ -50,7 +52,7 @@ export function blankPlan(startMonth = currentMonthKey()) {
   return {
     v: PLAN_VERSION, active: startMonth, start: startMonth,
     banks: [bank], incomes: [],
-    wallets: [{ id: uid("w"), name: "Cash", from: bank.id, amount: 0 }],
+    wallets: [{ id: uid("w"), name: "Cash", banks: [bank.id], from: bank.id, amount: 0 }],
     cards: [], templates: [], installments: [],
     months: { [startMonth]: blankMonth() },
   };
@@ -73,7 +75,7 @@ export function samplePlan(startMonth = currentMonthKey()) {
       { id: uid("in"), name: "Primary job", active: true, splits: [{ bank: bk.main, amount: 250000 }, { bank: bk.bills, amount: 60000 }] },
       { id: uid("in"), name: "Side income", active: true, splits: [{ bank: bk.main, amount: 40000 }] },
     ],
-    wallets: [{ id: w, name: "Daily cash", from: bk.main, amount: 50000 }],
+    wallets: [{ id: w, name: "Daily cash", banks: [bk.main], from: bk.main, amount: 0 }],
     cards: [
       { id: c.groceries, name: "Everyday card", bank: bk.main, note: "" },
       { id: c.subs, name: "Subscriptions card", bank: bk.main, note: "Statement date 20th" },
@@ -89,7 +91,9 @@ export function samplePlan(startMonth = currentMonthKey()) {
       { id: uid("i"), name: "Laptop", mode: "term", total: 240000, months: 12, startMonth, via: { kind: "card", id: c.groceries } },
       { id: uid("i"), name: "Land", mode: "open", total: 1500000, prepaid: 300000, monthly: 40000, startMonth, via: { kind: "bank", id: bk.main } },
     ],
-    months: { [startMonth]: blankMonth() },
+    months: { [startMonth]: { ...blankMonth(), transfers: [ // cash for the month, taken out with Get cash
+      { id: uid("tr"), from: { kind: "bank", id: bk.main }, to: { kind: "cash", id: w }, amount: 50000, date: startMonth + "-01" },
+    ] } },
   };
 }
 
@@ -138,7 +142,21 @@ export function normalizePlan(raw) {
   delete out.monthStart; // v5 month starts: dropped, and everything stays in the month it's already in
   delete out.monthStarts;
   out.templates = out.templates.map((t) => cleanAlso(out, t));
+  out.wallets = out.wallets.map(cleanWallet);
   return out;
+}
+
+/** A cash pot's banks: a list of ids, once each (older plans have only `from`); `from` is the first. */
+function cleanWallet(w) {
+  const ids = [...(Array.isArray(w.banks) ? w.banks : []), w.from].filter((id) => typeof id === "string" && id);
+  const banks = [...new Set(ids)].slice(0, 20);
+  return { ...w, banks, from: banks[0] || "" };
+}
+
+/** The banks cash pot `w` is filled from that are still in the plan, its first one first. */
+export function walletBanks(d, w) {
+  const ids = Array.isArray(w.banks) && w.banks.length ? w.banks : w.from ? [w.from] : [];
+  return ids.filter((id) => (d.banks || []).some((b) => b.id === id));
 }
 
 /** A stored month's starting balances and checked flag, well-formed, ready to spread into it. */
@@ -318,6 +336,12 @@ export function removeLine(d, mk, lineKey) {
   if (lineKey.startsWith("tx:") || lineKey.startsWith("ti:")) { // either side removes the whole transfer
     const id = lineKey.slice(3);
     return withMonth(d, mk, { ...M, transfers: (M.transfers || []).filter((t) => t.id !== id) });
+  }
+  if (lineKey.startsWith("w:") || lineKey.startsWith("wi:")) { // a planned cash withdrawal: out of the bank and the cash pot both
+    const id = lineKey.slice(lineKey.indexOf(":") + 1);
+    const ov = { ...M.ov };
+    for (const k of ["w:" + id, "wi:" + id]) ov[k] = { ...(ov[k] || {}), removed: true };
+    return withMonth(d, mk, { ...M, ov });
   }
   return setOverride(d, mk, lineKey, "removed", true);
 }
@@ -528,6 +552,41 @@ export const updateItem = (d, coll, id, patch) => ({ ...d, [coll]: d[coll].map((
 export const replaceItem = (d, coll, item) => ({ ...d, [coll]: d[coll].map((x) => (x.id === item.id ? item : x)) });
 export const removeItem = (d, coll, id) => ({ ...d, [coll]: d[coll].filter((x) => x.id !== id) });
 
+/**
+ * Stop cash pot `id`'s planned monthly withdrawal from month `mk` on. Earlier months keep theirs; one
+ * already ticked off in `mk` or later stays as cash taken out (a Get cash transfer) in its month.
+ */
+export function stopWithdrawals(d, id, mk) {
+  const w = (d.wallets || []).find((x) => x.id === id);
+  if (!w || !(N(w.amount) > 0)) return d;
+  let next = { ...d, wallets: d.wallets.map((x) => (x.id === id ? { ...x, amount: 0, past: pastBefore(x, "wallets", mk) } : x)) };
+  for (const k of Object.keys(d.months || {}).filter((k) => k >= mk).sort()) {
+    const M = d.months[k], o = M && M.ov && M.ov["w:" + id];
+    if (!o) continue;
+    const { ["w:" + id]: _w, ["wi:" + id]: _wi, ...ov } = M.ov;
+    next = withMonth(next, k, { ...M, ov });
+    if (!o.done || o.removed) continue;
+    const at = versionAt(w, k);
+    const amount = o.actual != null ? N(o.actual) : o.plan !== undefined ? N(o.plan) : N(at.amount);
+    const bank = o.via && o.via.kind === "bank" && o.via.id ? o.via.id : at.from;
+    if (amount > 0) next = addTransfer(next, k, { from: { kind: "bank", id: bank }, to: { kind: "cash", id }, amount, date: o.paidOn });
+  }
+  return next;
+}
+
+/**
+ * Add or update cash pot `item` (from Setup). Its planned withdrawal, if it has one, stays as it was
+ * unless `stop`: then it stops from month `mk` on (stopWithdrawals).
+ */
+export function saveWallet(d, item, mk, { stop = false } = {}) {
+  const exists = (d.wallets || []).some((x) => x.id === item.id);
+  const next = exists && stop ? stopWithdrawals(d, item.id, mk) : d;
+  const kept = next.wallets.find((x) => x.id === item.id);
+  const { past: _p, ...rest } = item;
+  const w = cleanWallet({ ...rest, amount: kept ? N(kept.amount) : 0, ...(kept && kept.past ? { past: kept.past } : {}) });
+  return exists ? replaceItem(next, "wallets", w) : addItem(next, "wallets", w);
+}
+
 /** Month keys to show in the month rail: every opened month plus the next one. */
 export function monthRail(d, viewing) {
   const ks = Object.keys(d.months).sort();
@@ -542,7 +601,7 @@ export function usageOf(d, coll, id) {
   const via = (kind) => (x) => x.via && x.via.kind === kind && x.via.id === id;
   if (coll === "banks") {
     return d.incomes.filter((i) => (i.splits || []).some((s) => s.bank === id)).length
-      + d.wallets.filter((w) => w.from === id).length
+      + d.wallets.filter((w) => walletBanks(d, w).includes(id)).length
       + d.cards.filter((c) => c.bank === id).length
       + d.templates.filter((t) => via("bank")(t) || t.to === id).length
       + d.installments.filter(via("bank")).length;

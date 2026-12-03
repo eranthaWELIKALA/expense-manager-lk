@@ -74,7 +74,7 @@ describe("budget payments", () => {
   it("flags a budget that went over", () => {
     const d = spend(shopped(), AUG, "t:g", 20000, B1, "2026-08-28");
     expect(budgetView(d, AUG).budgets[0]).toMatchObject({ spent: 44400, left: 0, over: true });
-    expect(budgetView(d, AUG).totals).toMatchObject({ plan: 40000, spent: 44400, over: 1, payments: 4 });
+    expect(budgetView(d, AUG).totals).toMatchObject({ plan: 49000, spent: 44400, over: 1, payments: 4 }); // with the 9,000 Electricity bill
   });
 
   it("keeps the spending of the months before", () => {
@@ -83,10 +83,11 @@ describe("budget payments", () => {
     expect(h.every((x) => x.plan === 40000)).toBe(true);
   });
 
-  it("lists bills paid in parts separately", () => {
+  it("lists bills paid in parts with their payments too", () => {
     const d = spend(plan(), AUG, "t:e", 4000, CASH, "2026-08-18");
     const v = budgetView(d, AUG);
     expect(v.parts.map((p) => [p.label, p.spent, p.left])).toEqual([["Electricity", 4000, 5000]]);
+    expect(v.bills.map((p) => [p.label, p.spent, p.left, p.closed])).toEqual([["Electricity", 4000, 5000, false]]);
     expect(v.budgets.map((b) => b.label)).toEqual(["Groceries"]);
   });
 
@@ -104,6 +105,43 @@ describe("budget payments", () => {
     expect(partOf(part.key)).toBe("t:g");
     expect(paymentsFor(d, AUG, part.key)).toMatchObject({ key: "t:g", spent: 24400 });
     expect(paymentsFor(d, AUG, "t:nope")).toBeNull();
+  });
+});
+
+describe("monthly bills", () => {
+  it("are counted with the budgets: every monthly item is in the month's plan", () => {
+    const v = budgetView(plan(), AUG);
+    expect(v.budgets.map((b) => b.label)).toEqual(["Groceries"]);
+    expect(v.bills.map((b) => [b.label, b.plan, b.due, b.late, b.closed])).toEqual([["Electricity", 9000, "2026-08-20", true, false]]);
+    expect(v.totals).toMatchObject({ plan: 49000, spent: 0, left: 49000, budgetLeft: 40000, billsPaid: 0, billsLate: 1 });
+  });
+
+  it("paid at once are one payment, with nothing more to pay", () => {
+    const d = markPaid(plan(), AUG, "t:e", { actual: 8700, via: CASH, date: "2026-08-19" });
+    const e = budgetView(d, AUG).bills[0];
+    expect(e).toMatchObject({ spent: 8700, closed: true, late: false });
+    expect(e.payments).toEqual([expect.objectContaining({ amount: 8700, date: "2026-08-19", whole: true, via: CASH })]);
+    expect(budgetView(d, AUG).parts).toEqual([]); // not in parts
+    expect(budgetView(d, AUG).totals).toMatchObject({ plan: 49000, spent: 8700, left: 40000, billsPaid: 1, billsLate: 0 }); // the 300 under isn't still to pay
+  });
+
+  it("aren't late before their due day, or when they have none", () => {
+    expect(budgetView(plan(), AUG, { today: "2026-08-19" }).bills[0].late).toBe(false);
+    const d = plan();
+    d.templates[1] = { ...d.templates[1], day: undefined };
+    expect(budgetView(d, AUG).bills[0]).toMatchObject({ due: null, late: false });
+  });
+
+  it("are only monthly items: not installments, one-offs, what-ifs or income", () => {
+    const d = plan();
+    d.installments = [{ id: "l", name: "Car loan", mode: "term", total: 360000, months: 12, startMonth: AUG, via: B1 }];
+    d.templates.push({ id: "s", name: "Side job", amount: 5000, via: B1, flow: "in" });
+    d.months[AUG].extra = [
+      { id: "x1", name: "Shoes", amount: 7000, kind: "bank", id2: "b1", flow: "out" },
+      { id: "x2", name: "Phone", amount: 90000, kind: "bank", id2: "b1", flow: "out", maybe: true },
+    ];
+    expect(lines(d, AUG).some((l) => l.key === "i:l")).toBe(true);
+    expect(budgetView(d, AUG).bills.map((b) => b.label)).toEqual(["Electricity"]);
   });
 });
 

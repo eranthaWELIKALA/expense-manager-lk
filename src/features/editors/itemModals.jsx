@@ -1,11 +1,11 @@
 import React from "react";
 import { Button, Field, FormModal, MoneyInput, RemoveButton, Select } from "../../components/ui";
 import { useForm } from "../../hooks/useForm";
-import { N, PAY_DAYS, addDays, dateInMonth, dayMonthLabel, firstMonth, fmt, instType, mShort, nextM, numOr, ordinal, uid } from "../../domain";
+import { N, PAY_DAYS, addDays, dateInMonth, dayMonthLabel, firstMonth, fmt, instType, isMonthKey, mLabel, mShort, nextM, numOr, ordinal, uid, walletBanks } from "../../domain";
 import { validateAmount, validateDay, validateMonth, validateName } from "../../lib/validation";
 import { bankInfo, cardLogoIds, networkInfo } from "../../lib/banks";
 import {
-  AlsoPaidWithField, BankField, CountField, InstallmentFields, LogoField, MoneyField, MonthField, NameField, PaidHowField, PaymentMethodField, TextField,
+  AlsoPaidWithField, BankField, BanksField, CountField, InstallmentFields, LogoField, MoneyField, MonthField, NameField, PaidHowField, PaymentMethodField, TextField,
   CHOOSE, decodeAlso, decodeVia, defaultVia, encodeVia, monthChoices, validateVia, viaOrChoose,
 } from "./fields";
 
@@ -37,20 +37,38 @@ export function BankModal({ plan: _plan, item, onSave, onClose, onDelete }) {
 }
 
 /* ---------------- cash pot ---------------- */
-export function WalletModal({ plan, item, onSave, onClose, onDelete }) {
+/**
+ * A cash pot and the banks its cash is taken out of. Cash comes in with Move money → Get cash as you
+ * take it out. An older pot with a withdrawal planned every month can stop it from `startMonth`.
+ * onSave(item, {stop})
+ */
+export function WalletModal({ plan, item, startMonth, onSave, onClose, onDelete }) {
+  const planned = !!item && N(item.amount) > 0;
   const form = useForm(
-    { name: str(item?.name), from: item?.from || plan.banks[0]?.id || "", amount: str(item?.amount ?? "") },
-    (v) => ({ name: validateName(v.name), from: v.from ? "" : "Choose a bank.", amount: validateAmount(v.amount) }),
+    { name: str(item?.name), banks: item ? walletBanks(plan, item) : plan.banks[0] ? [plan.banks[0].id] : [], stop: true },
+    (v) => ({ name: validateName(v.name), banks: v.banks.length ? "" : "Pick at least one bank." }),
   );
-  const save = form.guard((v) => onSave({ ...(item || { id: uid("w") }), name: v.name.trim(), from: v.from, amount: numOr(v.amount) }));
+  const v = form.values;
+  const save = form.guard((vals) => onSave({ ...(item || { id: uid("w"), amount: 0 }), name: vals.name.trim(), banks: vals.banks, from: vals.banks[0] }, { stop: planned && vals.stop }));
+  const bankName = (id) => (plan.banks.find((b) => b.id === id) || {}).name || "the bank";
+  const month = isMonthKey(startMonth) ? mLabel(startMonth) : "this month";
   return (
-    <FormModal title={titleFor(item, "cash pot")} description="Money you withdraw and spend by hand. Leftover cash carries into next month."
+    <FormModal title={titleFor(item, "cash pot")} description="Money you take out of the bank and spend by hand. Record cash as you take it out with Move money → Get cash. Leftover cash carries into next month."
       submitLabel={item ? "Save" : "Add cash pot"} onSubmit={save} onClose={onClose} onDelete={onDelete}>
       <NameField form={form} placeholder="e.g. Daily cash" />
-      <div className="form-grid">
-        <BankField plan={plan} form={form} name="from" label="Withdrawn from" />
-        <MoneyField form={form} label="Withdraw each month" />
-      </div>
+      <BanksField plan={plan} form={form} name="banks" label="Taken out of"
+        hint={v.banks.length > 1 ? `Get cash offers these banks first, starting with ${bankName(v.banks[0])}.` : "Pick every bank you take cash out of. Get cash offers them first."} />
+      {planned && (
+        <label className="check">
+          <input type="checkbox" checked={!!v.stop} onChange={(e) => form.set("stop", e.target.checked)} />
+          <span>
+            <b>Stop the planned withdrawal from {month}</b>
+            <small>{v.stop
+              ? `Until now ${fmt(item.amount)} was planned to come out of ${bankName(item.from)} every month. From ${month}, record cash as you take it out. Earlier months keep theirs, and one you've already ticked off stays.`
+              : `${fmt(item.amount)} keeps coming out of ${bankName(v.banks[0] || item.from)} every month.`}</small>
+          </span>
+        </label>
+      )}
     </FormModal>
   );
 }
@@ -274,7 +292,10 @@ export const describe = {
     sub: (i.splits || []).map((s) => (plan.banks.find((b) => b.id === s.bank) || {}).name || "—").join(" + ") + (i.variable ? " · varies" : ""),
     amount: (i.variable ? "≈ " : "") + fmt((i.splits || []).reduce((s, x) => s + N(x.amount), 0)),
   }),
-  wallets: (plan, w) => ({ sub: "From " + ((plan.banks.find((b) => b.id === w.from) || {}).name || "—"), amount: fmt(w.amount) + " / month" }),
+  wallets: (plan, w) => ({
+    sub: "Taken out of " + (walletBanks(plan, w).map((id) => plan.banks.find((b) => b.id === id).name).join(", ") || "—"),
+    amount: N(w.amount) > 0 ? fmt(w.amount) + " / month planned" : "",
+  }),
   cards: (plan, c) => {
     const { issuer, network } = cardLogoIds(plan, c);
     const kind = [bankInfo(issuer)?.name, networkInfo(network)?.name].filter(Boolean).join(" ");

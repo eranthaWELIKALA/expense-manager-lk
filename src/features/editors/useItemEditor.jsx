@@ -3,7 +3,8 @@ import { useConfirm } from "../../contexts/ConfirmContext";
 import { useProfile } from "../../contexts/ProfileContext";
 import { useToast } from "../../contexts/ToastContext";
 import {
-  addItem, applyItemChange, canApplyToOneMonth, currentMonthKey, instType, lines, mLabel, mShort, pinPaidHistory, removeItem, replaceItem, usageOf, versionedChanges,
+  addItem, applyItemChange, canApplyToOneMonth, currentMonthKey, instType, lines, mLabel, mShort, pinPaidHistory, removeItem, replaceItem, saveWallet, usageOf,
+  versionedChanges,
 } from "../../domain";
 import { ScopeDialog } from "./ScopeDialog";
 import { BankModal, CardModal, IncomeModal, InstallmentModal, RecurringModal, WalletModal } from "./itemModals";
@@ -46,6 +47,12 @@ export function pastMonthsAffected(plan, coll, before, after, { keepsPinned = tr
   return past.filter((mk) => lines(plan, mk).some((l) => l.key === p || l.key.startsWith(p + ":")));
 }
 
+/** Past months whose planned cash withdrawal for pot `id` differs between two versions of the plan. */
+function walletMonthsChanged(before, after, id) {
+  const own = (d, mk) => JSON.stringify(lines(d, mk).filter((l) => l.key === "w:" + id || l.key === "wi:" + id));
+  return Object.keys(before.months).filter((k) => k < currentMonthKey()).sort().filter((mk) => own(before, mk) !== own(after, mk));
+}
+
 const cap = (s) => s[0].toUpperCase() + s.slice(1);
 const range = (ms) => (ms.length === 1 ? mLabel(ms[0]) : `${mLabel(ms[0])} – ${mLabel(ms[ms.length - 1])}`);
 
@@ -86,7 +93,9 @@ export function useItemEditor({ startMonth = currentMonthKey() } = {}) {
     return true;
   }, [canEdit, plan, confirm, update, toast]);
 
-  const save = (coll, existing) => async (item) => {
+  /* opts: {stop} — a cash pot's planned withdrawal stops from `startMonth` (saveWallet). */
+  const save = (coll, existing) => async (item, opts = {}) => {
+    const wallet = coll === "wallets" ? (d) => saveWallet(d, item, startMonth, { stop: !!opts.stop }) : null;
     const noun = nounOf(coll, item);
     if (existing && SCOPED.has(coll) && versionedChanges(coll, existing, item).length) {
       const scope = await askScope({
@@ -101,7 +110,7 @@ export function useItemEditor({ startMonth = currentMonthKey() } = {}) {
       return;
     }
     if (existing) {
-      const affected = pastMonthsAffected(plan, coll, existing, item);
+      const affected = wallet ? walletMonthsChanged(plan, wallet(plan), item.id) : pastMonthsAffected(plan, coll, existing, item);
       if (affected.length) {
         const ok = await confirm({
           danger: true,
@@ -115,9 +124,10 @@ export function useItemEditor({ startMonth = currentMonthKey() } = {}) {
         if (!ok) return; // keep the modal open
       }
     }
-    update((d) => (existing ? replaceItem(pinPaidHistory(d, coll, existing, item), coll, item) : addItem(d, coll, item)),
-      { label: `${existing ? "Edited" : "Added"} ${noun} “${item.name}”` });
-    toast.success(`${cap(noun)} “${item.name}” ${existing ? "updated" : "added"}.`);
+    const stopped = wallet && opts.stop ? ` — planned withdrawal stopped from ${mShort(startMonth)}` : "";
+    update((d) => (wallet ? wallet(d) : existing ? replaceItem(pinPaidHistory(d, coll, existing, item), coll, item) : addItem(d, coll, item)),
+      { label: `${existing ? "Edited" : "Added"} ${noun} “${item.name}”` + stopped });
+    toast.success(`${cap(noun)} “${item.name}” ${existing ? "updated" : "added"}` + (stopped ? `. Its planned withdrawal stops from ${mLabel(startMonth)}.` : "."));
     setEditing(null);
   };
 

@@ -9,7 +9,7 @@ import { useItemEditor } from "../editors/useItemEditor";
 const SECTIONS = [
   { coll: "banks", title: "Bank accounts", tone: "acc", description: "Every rupee lives in one of these. Balances carry into the next month by themselves." },
   { coll: "incomes", title: "Salaries", tone: "jade", description: "One salary can be split across several banks." },
-  { coll: "wallets", title: "Cash", tone: "brass", description: "Money you withdraw and spend by hand. Leftover cash carries into next month." },
+  { coll: "wallets", title: "Cash", tone: "brass", description: "Money you take out of the bank and spend by hand. Record it with Move money → Get cash. Leftover cash carries into next month." },
   { coll: "cards", title: "Cards", tone: "violet", description: "Charges build up all month, then the total debits the bank you choose, next month." },
   { coll: "templates", title: "Every month", tone: "ink", description: 'Recurring bills and transfers, grouped by how they\'re paid. "Move" shifts money between your own banks instead of spending it.' },
   { coll: "installments", title: "Installments & loans", tone: "flag", description: "Installments, loans and leasing. Set it once. The monthly amount is worked out for you, and it drops off when it's paid." },

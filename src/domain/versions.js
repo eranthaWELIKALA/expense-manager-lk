@@ -10,6 +10,7 @@ import { prevM } from "./months";
 export const VERSIONED = {
   templates: ["amount", "via", "flow", "to", "day"],
   incomes: ["splits", "variable"],
+  wallets: ["amount", "from"], // a planned withdrawal, stopped from a month on (see stopWithdrawals)
 };
 
 /** The values of `item` in force in month `key`. */

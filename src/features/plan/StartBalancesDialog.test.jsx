@@ -28,6 +28,7 @@ describe("StartBalancesDialog", () => {
     expect(screen.getByText("carried from Oct 2026")).toBeTruthy();
     fireEvent.change(box("Main"), { target: { value: "14250" } });
     expect(screen.getByText("250.00 more than expected")).toBeTruthy();
+    fireEvent.click(screen.getByRole("tab", { name: /Cash/ })); // what's typed on each tab is saved together
     fireEvent.change(box("Cash"), { target: { value: "800" } });
     expect(screen.getByText("200.00 less than expected")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
@@ -48,7 +49,44 @@ describe("StartBalancesDialog", () => {
   it("in the plan's first month, expects a bank's balance from Setup", () => {
     render(<StartBalancesDialog plan={plan} monthKey="2026-10" onSave={() => {}} onClose={() => {}} />);
     expect(screen.getByText("opening balance in Setup")).toBeTruthy();
+    fireEvent.click(screen.getByRole("tab", { name: /Cash/ }));
     expect(screen.getByText(/nothing carried in/)).toBeTruthy();
+  });
+});
+
+describe("finding an account in the starting balances", () => {
+  /* Twelve banks: Bank 1 … Bank 12, Bank 3 already counted at 50 less than expected. */
+  const many = () => {
+    const d = { ...plan, banks: Array.from({ length: 12 }, (_, i) => ({ id: "k" + (i + 1), name: "Bank " + (i + 1), opening: 100 })) };
+    return setStartBalances(d, "2026-11", { "bank:k3": 50 });
+  };
+
+  it("shows a page at a time, and keeps what's typed on other pages", () => {
+    const onSave = vi.fn();
+    render(<StartBalancesDialog plan={many()} monthKey="2026-11" onSave={onSave} onClose={() => {}} />);
+    expect(screen.getByText("1–8 of 12 banks")).toBeTruthy();
+    fireEvent.change(box("Bank 2"), { target: { value: "120" } });
+    fireEvent.click(screen.getByRole("button", { name: "Page 2" }));
+    expect(screen.queryByLabelText(/^Bank 2:/)).toBeNull();
+    fireEvent.change(box("Bank 12"), { target: { value: "90" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(onSave.mock.calls[0][0].counted).toEqual({ "bank:k2": 120, "bank:k12": 90 });
+  });
+
+  it("searches by name, and filters to the ones not what was expected", () => {
+    render(<StartBalancesDialog plan={many()} monthKey="2026-11" onSave={() => {}} onClose={() => {}} />);
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search banks" }), { target: { value: "bank 1" } });
+    expect(screen.getAllByLabelText(/balance at the start/).map((x) => x.getAttribute("aria-label").split(":")[0])).toEqual(["Bank 1", "Bank 10", "Bank 11", "Bank 12"]);
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search banks" }), { target: { value: "" } });
+    fireEvent.change(screen.getByLabelText("Show"), { target: { value: "off" } });
+    expect(screen.getAllByLabelText(/balance at the start/).map((x) => x.getAttribute("aria-label").split(":")[0])).toEqual(["Bank 3"]);
+  });
+
+  it("opens on the account asked for", () => {
+    render(<StartBalancesDialog plan={many()} monthKey="2026-11" focus="bank:k11" onSave={() => {}} onClose={() => {}} />);
+    expect(screen.getByText("9–12 of 12 banks")).toBeTruthy();
+    render(<StartBalancesDialog plan={plan} monthKey="2026-11" focus="cash:w1" onSave={() => {}} onClose={() => {}} />);
+    expect(screen.getAllByRole("tab", { name: /Cash/ }).at(-1).getAttribute("aria-selected")).toBe("true");
   });
 });
 
@@ -87,6 +125,7 @@ describe("card bills in the starting balances", () => {
   it("lists each card's bill, and saves what the statement says with a note", () => {
     const onSave = vi.fn();
     render(<StartBalancesDialog plan={first} monthKey="2026-12" onSave={onSave} onClose={() => {}} />);
+    fireEvent.click(screen.getByRole("tab", { name: /Card bills/ }));
     expect(screen.getByText("Nov statement · pay by 16 Dec · from Main")).toBeTruthy();
     expect(screen.queryByLabelText("Visa: note")).toBeNull(); // only once there's an amount
     fireEvent.change(screen.getByLabelText("Visa: bill to pay in Dec 2026"), { target: { value: "48250.50" } });
@@ -98,6 +137,7 @@ describe("card bills in the starting balances", () => {
   it("starts from a bill already set; clearing it goes back to the plan's figure", () => {
     const onSave = vi.fn();
     render(<StartBalancesDialog plan={setCardBills(first, "2026-12", { c1: { amount: 900, note: "fee" } })} monthKey="2026-12" onSave={onSave} onClose={() => {}} />);
+    fireEvent.click(screen.getByRole("tab", { name: /Card bills/ }));
     expect(screen.getByLabelText("Visa: note").value).toBe("fee");
     fireEvent.change(screen.getByLabelText("Visa: bill to pay in Dec 2026"), { target: { value: "" } });
     fireEvent.change(screen.getByLabelText("Visa: note"), { target: { value: "" } });

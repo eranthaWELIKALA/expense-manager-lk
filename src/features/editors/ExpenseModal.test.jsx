@@ -210,7 +210,7 @@ describe("budgets paid from several accounts", () => {
 
   it("a new budget saves the other accounts it's paid with", async () => {
     const onSave = vi.fn();
-    render(<NewExpenseModal plan={multi} monthKey="2026-08" budgetOnly onSave={onSave} onClose={() => {}} />);
+    render(<NewExpenseModal plan={multi} monthKey="2026-08" monthlyOnly onSave={onSave} onClose={() => {}} />);
     expect(screen.queryByRole("radio", { name: /Installment/ })).toBeNull(); // only a budget here
     fireEvent.change(screen.getByLabelText("What for"), { target: { value: "Fuel" } });
     fireEvent.change(screen.getByLabelText("Budget each month"), { target: { value: "15000" } });
@@ -221,6 +221,21 @@ describe("budgets paid from several accounts", () => {
     fireEvent.click(screen.getByRole("button", { name: "Add budget" }));
     await vi.waitFor(() => expect(onSave).toHaveBeenCalled());
     expect(onSave.mock.calls[0][0].item).toMatchObject({ name: "Fuel", budget: true, via: { kind: "cash", id: "w1" }, also: [{ kind: "card", id: "c1" }] });
+  });
+
+  it("the Budgets page can add a bill paid at once too", async () => {
+    const onSave = vi.fn();
+    render(<NewExpenseModal plan={multi} monthKey="2026-08" monthlyOnly onSave={onSave} onClose={() => {}} />);
+    fireEvent.change(screen.getByLabelText("How it's paid"), { target: { value: "one" } });
+    expect(screen.getByRole("heading", { name: "New bill" })).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("What for"), { target: { value: "Rent" } });
+    fireEvent.change(screen.getByLabelText("Amount each month"), { target: { value: "50000" } });
+    fireEvent.change(screen.getByLabelText("Pay with"), { target: { value: "bank|b1" } });
+    fireEvent.change(screen.getByLabelText("Due day"), { target: { value: "5" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add bill" }));
+    await vi.waitFor(() => expect(onSave).toHaveBeenCalled());
+    expect(onSave.mock.calls[0][0].item).toMatchObject({ name: "Rent", amount: 50000, via: { kind: "bank", id: "b1" }, day: 5 });
+    expect(onSave.mock.calls[0][0].item).not.toHaveProperty("budget");
   });
 
   it("recording a payment offers the budget's accounts first", () => {
@@ -282,7 +297,7 @@ describe("a monthly expense paid however you choose", () => {
 
   it("works for a new budget too", async () => {
     const onSave = vi.fn();
-    render(<NewExpenseModal plan={plan} monthKey="2026-08" budgetOnly onSave={onSave} onClose={() => {}} />);
+    render(<NewExpenseModal plan={plan} monthKey="2026-08" monthlyOnly onSave={onSave} onClose={() => {}} />);
     fireEvent.change(screen.getByLabelText("What for"), { target: { value: "Groceries" } });
     fireEvent.change(screen.getByLabelText("Budget each month"), { target: { value: "40000" } });
     fireEvent.change(screen.getByLabelText("Mainly paid with"), { target: { value: "any" } });

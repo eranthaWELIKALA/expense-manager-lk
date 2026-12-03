@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { Button, Modal, MoneyInput, TextInput } from "../../components/ui";
+import { Button, ListBar, Modal, MoneyInput, NoMatch, Pager, Picker, Tabs, TextInput } from "../../components/ui";
+import { useTabbedList } from "../../hooks/useListView";
 import { cardBills, fmt, mLabel, parseAmount, prevM, startBalances } from "../../domain";
 import { billFrom, billWhere } from "./CardBillDialog";
 
@@ -22,6 +23,42 @@ export function countedFrom(rows, vals) {
     if (!s.counted || Math.abs(v - s.opening) >= 0.005) out[s.key] = v;
   });
   return out;
+}
+
+/** A starting balance that's been counted, and isn't what was expected. */
+const isOff = (s) => s.counted && Math.abs(s.opening - s.carried) >= 0.005;
+/* Filters go by what's saved, not what's being typed, so a row never vanishes mid-entry. */
+const BALANCE_FILTERS = [
+  { value: "unchecked", label: "Not entered yet", test: (s) => !s.counted },
+  { value: "checked", label: "Entered", test: (s) => s.counted },
+  { value: "off", label: "Not what was expected", test: isOff },
+];
+const BILL_FILTERS = [
+  { value: "plan", label: "The plan's figure", test: (b) => !b.set },
+  { value: "set", label: "Set from the statement", test: (b) => !!b.set },
+];
+/** The banks, cash pots and (optionally) card bills, as tabs of `useTabbedList`. */
+export const balanceGroups = (rows, bills = []) => [
+  { value: "bank", label: "Banks", rows: rows.filter((s) => s.kind === "bank") },
+  { value: "cash", label: "Cash", rows: rows.filter((s) => s.kind === "cash") },
+  { value: "bills", label: "Card bills", rows: bills },
+];
+export const BALANCE_TAB_FILTERS = { bank: BALANCE_FILTERS, cash: BALANCE_FILTERS, bills: BILL_FILTERS };
+
+/** The tabs, search box and filter over a dialog's balances (`t`: useTabbedList), and "nothing matches". */
+export function BalanceBar({ t, label }) {
+  const { list } = t;
+  return (
+    <>
+      <ListBar view={list} search={"Search " + (t.tab === "bills" ? "cards" : t.tab === "cash" ? "cash pots" : "banks")} minSearch={4}
+        tabs={t.tabs.length > 1 && <Tabs label={label} value={t.tab} onChange={t.setTab} tabs={t.tabs} />}>
+        {t.rows.length > 1 && t.filters.length > 0 && (
+          <Picker label="Show" value={t.status} onChange={t.setStatus} options={[{ value: "all", label: "All" }, ...t.filters.map(({ value, label }) => ({ value, label }))]} />
+        )}
+      </ListBar>
+      {list.total === 0 && t.rows.length > 0 && <NoMatch query={list.query} onClear={() => { list.setQuery(""); t.setStatus("all"); }} />}
+    </>
+  );
 }
 
 /**
@@ -120,12 +157,18 @@ export function StartBalancesDialog({ plan, monthKey, focus, onSave, onClose }) 
   const box = useRef(null);
   const prev = prevM(monthKey);
   const fromPrev = !!plan.months[prev];
+  const t = useTabbedList(balanceGroups(rows, bills), {
+    initial: focus ? focus.split(":")[0] : null, filters: BALANCE_TAB_FILTERS, pageSize: 8,
+    text: (x) => x.o.name + " " + (x.kind || "card"),
+  });
+  const { list } = t;
 
-  useEffect(() => { // after the dialog has focused its first box
+  useEffect(() => { // open on the account asked for: its page, then its box (after the dialog has focused its first one)
     if (!focus) return undefined;
-    const t = setTimeout(() => box.current?.querySelector(`[data-k="${focus}"]`)?.focus(), 0);
-    return () => clearTimeout(t);
-  }, [focus]);
+    list.show((x) => x.key === focus);
+    const id = setTimeout(() => box.current?.querySelector(`[data-k="${focus}"]`)?.focus(), 0);
+    return () => clearTimeout(id);
+  }, [focus]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const note = (s) => (fromPrev ? "carried from " + mLabel(prev) : s.kind === "bank" ? "opening balance in Setup" : "nothing carried in");
 
@@ -141,15 +184,19 @@ export function StartBalancesDialog({ plan, monthKey, focus, onSave, onClose }) 
       </>}
     >
       <div ref={box}>
-        <div className="crry crry-h" aria-hidden><span className="nm">Account</span><span>Expected</span><span>Really there</span></div>
-        <BalanceInputs rows={rows} vals={vals} onChange={setVals} note={note} monthKey={monthKey} />
-        {bills.length > 0 && <>
-          <div className="crry crry-h" aria-hidden style={{ paddingTop: 18 }}><span className="nm">Card bills to pay in {mLabel(monthKey)}</span><span>Plan</span><span>Statement</span></div>
-          <BillInputs plan={plan} bills={bills} vals={billVals} onChange={setBillVals} monthKey={monthKey} />
+        <BalanceBar t={t} label="Accounts" />
+        {t.tab === "bills" ? <>
+          {list.rows.length > 0 && <div className="crry crry-h" aria-hidden><span className="nm">Card bills to pay in {mLabel(monthKey)}</span><span>Plan</span><span>Statement</span></div>}
+          <BillInputs plan={plan} bills={list.rows} vals={billVals} onChange={setBillVals} monthKey={monthKey} />
+        </> : <>
+          {list.rows.length > 0 && <div className="crry crry-h" aria-hidden><span className="nm">{t.tab === "cash" ? "Cash pot" : "Bank"}</span><span>Expected</span><span>Really there</span></div>}
+          <BalanceInputs rows={list.rows} vals={vals} onChange={setVals} note={note} monthKey={monthKey} />
         </>}
+        <Pager view={list} noun={t.tab === "bills" ? "cards" : t.tab === "cash" ? "cash pots" : "banks"} />
         <p className="mut" style={{ fontSize: 12.5, padding: "12px 0 0", margin: 0 }}>
           Leave a box empty to go with what's expected. Later months carry on from the balances you enter.
           {bills.length > 0 && " A card bill can also be set later with Set bill on the card."}
+          {t.tabs.length > 1 && " What you enter on each tab is saved together."}
         </p>
       </div>
     </Modal>

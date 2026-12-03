@@ -188,14 +188,15 @@ function describeStart(v) {
 
 /**
  * Set up a new expense that repeats (every month, or an installment), or try a
- * one-time what-if in a month to see whether it fits. `budgetOnly`: just a new budget.
+ * one-time what-if in a month to see whether it fits. `monthlyOnly`: just a monthly item (from the
+ * Budgets page), a budget to start with or a bill paid at once.
  * onSave({type: "monthly" | "installment", item})
  *      | ({type: "maybe", monthKey, item: {name, amount, kind, targetId, date}})
  */
-export function NewExpenseModal({ plan, monthKey, initialType = "monthly", budgetOnly = false, onSave, onClose }) {
+export function NewExpenseModal({ plan, monthKey, initialType = "monthly", monthlyOnly = false, onSave, onClose }) {
   const minDate = minDateFor(plan);
   const form = useForm(
-    { type: budgetOnly ? "monthly" : initialType, amount: "", budget: budgetOnly ? "budget" : "one", also: [], ...installmentDefaults(plan, monthKey), date: defaultDateFor(monthKey) },
+    { type: monthlyOnly ? "monthly" : initialType, amount: "", budget: monthlyOnly ? "budget" : "one", also: [], ...installmentDefaults(plan, monthKey), date: defaultDateFor(monthKey) },
     (v) => (v.type === "installment"
       ? validateInstallment(v, plan)
       : {
@@ -209,6 +210,7 @@ export function NewExpenseModal({ plan, monthKey, initialType = "monthly", budge
   );
   const v = form.values;
   const choices = monthChoices(plan, { around: monthKey, keep: v.month });
+  const isBudget = v.type === "monthly" && v.budget === "budget";
 
   const save = form.guard((vals) => {
     if (vals.type === "installment") return onSave({ type: vals.type, item: installmentFromForm(plan, vals) });
@@ -228,19 +230,19 @@ export function NewExpenseModal({ plan, monthKey, initialType = "monthly", budge
   });
 
   return (
-    <FormModal title={budgetOnly ? "New budget" : "New expense"} description={describeStart(v)} onSubmit={save} onClose={onClose}
-      submitLabel={budgetOnly ? "Add budget" : v.type === "installment" ? "Add " + instType(v.itype).noun : v.type === "maybe" ? "Try it" : "Add expense"}>
-      {!budgetOnly && <Segmented label="Expense type" options={TYPES} value={v.type} onChange={(t) => form.set("type", t)} />}
+    <FormModal title={monthlyOnly ? (isBudget ? "New budget" : "New bill") : "New expense"} description={describeStart(v)} onSubmit={save} onClose={onClose}
+      submitLabel={monthlyOnly ? (isBudget ? "Add budget" : "Add bill") : v.type === "installment" ? "Add " + instType(v.itype).noun : v.type === "maybe" ? "Try it" : "Add expense"}>
+      {!monthlyOnly && <Segmented label="Expense type" options={TYPES} value={v.type} onChange={(t) => form.set("type", t)} />}
       <NameField form={form} label="What for" placeholder={v.type === "installment" ? INST_PLACEHOLDER[instType(v.itype).value] : v.type === "maybe" ? "e.g. New phone" : v.budget === "budget" ? "e.g. Cricket" : "e.g. Electricity"} />
       <div className="form-grid">
-        <PaymentMethodField plan={plan} form={form} label={budgetOnly ? "Mainly paid with" : "Pay with"} choose={v.type === "monthly"} />
+        <PaymentMethodField plan={plan} form={form} label={monthlyOnly && isBudget ? "Mainly paid with" : "Pay with"} choose={v.type === "monthly"} />
         {v.type === "monthly" && <MoneyField form={form} label={v.budget === "budget" ? "Budget each month" : "Amount each month"} />}
         {v.type === "monthly" && <MonthField form={form} label="Starts in" choices={choices} />}
         {v.type === "monthly" && v.budget !== "budget" && <CountField form={form} name="day" label="Due day" placeholder="optional" hint="Day of the month it's due." />}
         {v.type === "maybe" && <MoneyField form={form} label="Amount" />}
         {v.type === "maybe" && <MonthField form={form} label="Month" choices={choices} hint={statementHint(plan, decodeVia(v.via), v.month)} />}
         {v.type === "maybe" && <DateField form={form} label="When" min={minDate} />}
-        {v.type === "monthly" && !budgetOnly && <PaidHowField form={form} />}
+        {v.type === "monthly" && <PaidHowField form={form} />}
       </div>
       {v.type === "monthly" && v.budget === "budget" && v.via !== CHOOSE && <AlsoPaidWithField plan={plan} form={form} primary={v.via} />}
       {v.type === "installment" && <InstallmentFields form={form} plan={plan} />}

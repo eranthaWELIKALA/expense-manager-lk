@@ -19,6 +19,28 @@ export function StatCard({ label, value, sub, highlight = false, subTone, tone, 
   );
 }
 
+/**
+ * A figure in two parts, each with its own caption — what's already happened (`done`, e.g. received)
+ * and what's still to come (`left`, e.g. still to come) — so neither is mistaken for the other.
+ * `ratio` (0–1) draws a bar of how much is done; leave it out when the two aren't parts of one total.
+ */
+export function SplitStat({ label, done, doneLabel, left, leftLabel, ratio, barLabel, sub, subTone, highlight = false, tone, children }) {
+  return (
+    <div className={cx("stat split", highlight && "hi", tone && "t-" + tone)}>
+      <label>{label}</label>
+      <div className="split-v">
+        <div><div className="v">{done}</div><small>{doneLabel}</small></div>
+        <div className="r"><div className="v2">{left}</div><small>{leftLabel}</small></div>
+      </div>
+      {ratio !== undefined && (
+        <div className="split-bar" role="img" aria-label={barLabel}><i style={{ width: Math.round(Math.min(1, Math.max(0, ratio)) * 100) + "%" }} /></div>
+      )}
+      {sub && <div className={cx("sub", subTone)}>{sub}</div>}
+      {children}
+    </div>
+  );
+}
+
 export function SectionHeader({ title, children }) {
   return <div className="sect">{title}<i />{children}</div>;
 }

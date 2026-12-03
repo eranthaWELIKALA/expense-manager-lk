@@ -137,6 +137,29 @@ export function BankField({ plan, form, name, label, allowNone = false, noneLabe
   );
 }
 
+/** Several banks as toggle chips, in the order they're picked (the first is the main one). Value: a list of bank ids. */
+export function BanksField({ plan, form, name, label, hint }) {
+  const chosen = (form.values[name] || []).filter((id) => plan.banks.some((b) => b.id === id));
+  const toggle = (id) => form.set(name, chosen.includes(id) ? chosen.filter((x) => x !== id) : [...chosen, id]);
+  const err = form.errors[name];
+  return (
+    <fieldset className="field vchips-f">
+      <legend>{label}</legend>
+      <div className="vchips">
+        {plan.banks.map((b) => {
+          const on = chosen.includes(b.id);
+          return (
+            <button key={b.id} type="button" className={"vchip" + (on ? " on" : "")} aria-pressed={on} onClick={() => toggle(b.id)}>
+              {on && chosen.length > 1 && chosen[0] === b.id && <span className="vchip-k">first</span>}{b.name}
+            </button>
+          );
+        })}
+      </div>
+      {err ? <p className="field-err" role="alert">{err}</p> : hint && <p className="field-hint">{hint}</p>}
+    </fieldset>
+  );
+}
+
 /**
  * Which bank (or card network) an account's logo shows. "" matches it from the
  * account name; "none" shows initials. Choices come from lib/banks.

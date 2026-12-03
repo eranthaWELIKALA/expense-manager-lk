@@ -1,7 +1,9 @@
 import React, { useState } from "react";
-import { AccountLogo, Badge, Button, EmptyState, StatCard, cx } from "../../components/ui";
+import { AccountLogo, Badge, Button, EmptyState, ListBar, NoMatch, Pager, Picker, StatCard, Tabs, cx } from "../../components/ui";
 import { useProfile } from "../../contexts/ProfileContext";
+import { useListView } from "../../hooks/useListView";
 import { useViewMonth } from "../../hooks/useViewMonth";
+import { byNumberDesc, byText } from "../../lib/listView";
 import { INSTALLMENT_TYPES, N, fmt, instFor, instPaid, instType, mDiff, mLabel, mShort, nextM, ordinal, viaLabel } from "../../domain";
 import { viaLogo } from "../../lib/banks";
 import { useItemEditor } from "../editors/useItemEditor";
@@ -59,23 +61,45 @@ function Row({ plan, item, mk, editor, running }) {
   );
 }
 
+const ALL = "all";
+const owedAfter = (it, mk) => Math.max(0, N(it.total) - instPaid(it, mk));
+/** Each tab's sorts; the first is how it's listed to start with. */
+const sortsFor = (tab, mk) => (tab === "running"
+  ? [
+    { value: "end", label: "Finishes first", compare: (a, b) => monthsLeft(a, mk) - monthsLeft(b, mk) },
+    { value: "name", label: "Name, A–Z", compare: byText((it) => it.name) },
+    { value: "monthly", label: "This month, high to low", compare: byNumberDesc((it) => instFor(it, mk).amount) },
+    { value: "owed", label: "Still owed, most first", compare: byNumberDesc((it) => owedAfter(it, mk)) },
+  ]
+  : [
+    { value: "start", label: "Starts, newest first", compare: (a, b) => String(b.startMonth).localeCompare(String(a.startMonth)) },
+    { value: "name", label: "Name, A–Z", compare: byText((it) => it.name) },
+    { value: "total", label: "Total, high to low", compare: byNumberDesc((it) => it.total) },
+  ]);
+
 export default function CommitmentsPage() {
   const { data: plan } = useProfile();
   const [mk] = useViewMonth();
   const editor = useItemEditor({ startMonth: mk });
   const [tab, setTab] = useState("running");
-  const [type, setType] = useState("all");
+  const [type, setType] = useState(ALL);
+  const [account, setAccount] = useState(ALL);
 
   // only offer the type filter once there's more than one kind
   const types = INSTALLMENT_TYPES.filter((t) => plan.installments.some((it) => instType(it).value === t.value));
-  const shown = type === "all" || types.length < 2 ? plan.installments : plan.installments.filter((it) => instType(it).value === type);
-  const byEnd = (a, b) => monthsLeft(a, mk) - monthsLeft(b, mk);
-  const running = shown.filter((it) => instFor(it, mk)).sort(byEnd);
-  const idle = shown.filter((it) => !instFor(it, mk)).sort((a, b) => (a.startMonth < b.startMonth ? 1 : -1));
+  const accounts = [...new Map(plan.installments.filter((it) => it.via).map((it) => [it.via.kind + "|" + it.via.id, viaLabel(plan, it.via)])).entries()]
+    .map(([value, label]) => ({ value, label }));
+  const ofType = type === ALL || types.length < 2 ? plan.installments : plan.installments.filter((it) => instType(it).value === type);
+  const shown = account === ALL ? ofType : ofType.filter((it) => it.via && it.via.kind + "|" + it.via.id === account);
+  const running = shown.filter((it) => instFor(it, mk)).sort((a, b) => monthsLeft(a, mk) - monthsLeft(b, mk));
+  const idle = shown.filter((it) => !instFor(it, mk));
   const monthlyTotal = running.reduce((s, it) => s + instFor(it, mk).amount, 0);
-  const owed = running.reduce((s, it) => s + Math.max(0, N(it.total) - instPaid(it, mk)), 0) + monthlyTotal;
+  const owed = running.reduce((s, it) => s + owedAfter(it, mk), 0) + monthlyTotal;
   const next = running[0];
-  const items = tab === "running" ? running : idle;
+  const list = useListView(tab === "running" ? running : idle, {
+    text: (it) => [it.name, instType(it).label, viaLabel(plan, it.via)].join(" "), sorts: sortsFor(tab, mk), pageSize: 8, reset: [tab, type, account, mk].join("|"),
+  });
+  const clear = () => { list.setQuery(""); setType(ALL); setAccount(ALL); };
 
   return (
     <>
@@ -94,25 +118,21 @@ export default function CommitmentsPage() {
           sub={next ? (monthsLeft(next, mk) ? `Last payment in ${mLabel(addMonths(mk, monthsLeft(next, mk)))}` : "Last payment this month") + ` · frees ${fmt(instFor(next, mk).amount)} / month` : "Nothing running"} />
       </div>
 
-      <div className="tabbar">
-        <div className="mseg" role="group" aria-label="Show">
-          <button type="button" aria-pressed={tab === "running"} className={cx(tab === "running" && "on")} onClick={() => setTab("running")}>Running <span className="ct">{running.length}</span></button>
-          <button type="button" aria-pressed={tab === "idle"} className={cx(tab === "idle" && "on")} onClick={() => setTab("idle")}>Upcoming &amp; paid off <span className="ct">{idle.length}</span></button>
-        </div>
-        {types.length > 1 && (
-          <div className="mseg" role="group" aria-label="Type">
-            {[{ value: "all", plural: "All" }, ...types].map((t) => (
-              <button key={t.value} type="button" aria-pressed={type === t.value} className={cx(type === t.value && "on")} onClick={() => setType(t.value)}>{t.plural}</button>
-            ))}
-          </div>
-        )}
-        {tab === "running" && running.length > 1 && <span className="mut">Sorted by what finishes first</span>}
-      </div>
+      <ListBar view={{ ...list, count: plan.installments.length }} search="Search installments and loans"
+        tabs={<Tabs label="Show" value={tab} onChange={setTab}
+          tabs={[{ value: "running", label: "Running", count: running.length }, { value: "idle", label: "Upcoming & paid off", count: idle.length }]} />}>
+        {types.length > 1 && <Picker label="Type" value={type} onChange={setType} options={[{ value: ALL, label: "All" }, ...types.map((t) => ({ value: t.value, label: t.plural }))]} />}
+        {accounts.length > 1 && <Picker label="Paid with" value={account} onChange={setAccount} options={[{ value: ALL, label: "Any account" }, ...accounts]} />}
+      </ListBar>
 
       <section className="insts" aria-label={tab === "running" ? "Running" : "Upcoming and paid off"}>
-        {items.length === 0 && <EmptyState>{tab === "running" ? `Nothing running in ${mLabel(mk)}.` : "Nothing upcoming or paid off."}</EmptyState>}
-        {items.map((it) => <Row key={it.id} plan={plan} item={it} mk={mk} editor={editor} running={tab === "running"} />)}
+        {list.count === 0 && !list.query && (type !== ALL || account !== ALL
+          ? <NoMatch onClear={clear}>Nothing like that {tab === "running" ? `running in ${mLabel(mk)}` : "upcoming or paid off"}.</NoMatch>
+          : <EmptyState>{tab === "running" ? `Nothing running in ${mLabel(mk)}.` : "Nothing upcoming or paid off."}</EmptyState>)}
+        {list.count > 0 && list.total === 0 && <NoMatch query={list.query} onClear={clear} />}
+        {list.rows.map((it) => <Row key={it.id} plan={plan} item={it} mk={mk} editor={editor} running={tab === "running"} />)}
       </section>
+      <Pager view={list} noun={tab === "running" ? "running" : "upcoming and paid off"} label="Installment pages" />
       {editor.dialogs}
     </>
   );

@@ -49,6 +49,16 @@
 .stat .sub.pos{color:var(--jade)} .stat .sub.neg{color:var(--flag)}
 .stat.hi{background:var(--hero);border-color:transparent;color:#FFFFFF}
 .stat.hi label,.stat.hi .sub{color:var(--onHeroMute)}
+/* a figure in two parts: what's done (left, big) and what's still to come (right) */
+.split-v{display:flex;justify-content:space-between;align-items:flex-end;gap:10px}
+.split-v small{display:block;font-size:11px;color:var(--mute);margin-top:1px;white-space:nowrap}
+.split-v .r{text-align:right}
+.split-v .v2{font-size:14.5px;font-weight:600;font-family:'JetBrains Mono';font-variant-numeric:tabular-nums;letter-spacing:-.02em;line-height:1.2;color:var(--ink2)}
+.split-bar{height:5px;border-radius:3px;background:var(--line2);overflow:hidden;margin-top:9px}
+.split-bar i{display:block;height:100%;background:var(--tone,var(--acc));border-radius:3px}
+.stat.hi .split-v small{color:var(--onHeroMute)}
+.stat.hi .split-v .v2{color:#FFFFFF}
+.stat.hi .split-bar{background:rgba(255,255,255,.18)}
 /* phones: one swipeable row, the next tile peeking in */
 @media(max-width:600px){
   .stats{display:flex;gap:8px;overflow-x:auto;scroll-snap-type:x mandatory;scrollbar-width:none;margin:0 -12px 14px;padding:0 12px 2px;

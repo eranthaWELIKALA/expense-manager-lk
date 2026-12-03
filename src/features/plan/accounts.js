@@ -1,4 +1,4 @@
-import { N, fmt, todayISO } from "../../domain";
+import { N, fmt, todayISO, walletBanks } from "../../domain";
 import { accountLogo } from "../../lib/banks";
 
 /**
@@ -41,7 +41,7 @@ export function monthAccounts(plan, month, mk) {
     return {
       key, kind, o: L.o, name: L.o.name, rows,
       logo: accountLogo(plan, kind, L.o),
-      note: kind === "cash" ? "Withdrawn from " + (bankName(L.o.from) || "—") : L.o.note || "",
+      note: kind === "cash" ? "Taken out of " + (walletBanks(plan, L.o).map(bankName).join(", ") || "—") : L.o.note || "",
       opening: L.carried, start: L.opening, closing: L.closing, actual: L.actual, inSum: sum("in"), outSum: sum("out"),
       balance: L.closing, short: L.closing < -0.005, open: rows.filter(isOpen).length,
     };

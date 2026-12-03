@@ -187,9 +187,13 @@ function computeLines(d, key, withBills) {
     });
   }
 
-  /* cash withdrawals: out of the bank, into the wallet */
-  (d.wallets || []).forEach((w) => {
+  /* planned cash withdrawals (older plans): out of the bank, into the cash pot. A cash pot is filled
+     with Get cash (a transfer) as it happens; a planned one runs only while it has an amount, and a
+     month keeps one that's been ticked off or given an amount of its own. */
+  (d.wallets || []).map((w) => versionAt(w, key)).forEach((w) => {
     const amt = planOf("w:" + w.id, N(w.amount));
+    const o = M.ov["w:" + w.id];
+    if (!(amt > 0.005) && !(o && (o.done || N(o.actual) > 0))) return;
     push({ key: "w:" + w.id, label: "Withdraw — " + w.name, kind: "bank", id: w.from, flow: "out", plan: amt, origin: "withdrawal" });
     push({ key: "wi:" + w.id, label: "Cash withdrawn", kind: "cash", id: w.id, flow: "in", plan: amt, origin: "withdrawal", locked: true });
   });
@@ -477,12 +481,27 @@ function doMonth(d, key, depth) {
   // money back lowers what this month's payments cost (never below nothing); other money in is income
   const paidBack = ls.filter((l) => isSpend(l) && l.back && !l.maybe).reduce((s, l) => s + Math.min(l.back, Math.max(0, val(l))), 0);
   const otherIn = ls.filter((l) => l.outside && !l.refund && l.flow === "in").reduce((s, l) => s + val(l), 0);
+  // what's happened so far against what's still to come: money in (salaries, monthly income, money in from
+  // outside) and spending; each line counts what's been received or paid, the rest is pending
+  const income = ls.filter((l) => l.flow === "in" && !l.maybe && (l.origin === "salary" || l.origin === "recurring" || (l.outside && !l.refund)));
+  const spending = ls.filter((l) => isSpend(l) && !l.maybe);
+  const split = (list) => list.reduce((t, l) => {
+    const now = settled(l);
+    return { done: t.done + now, left: t.left + Math.max(0, val(l) - now) };
+  }, { done: 0, left: 0 });
+  const moneyIn = split(income), moneyOut = split(spending);
+  const billsLeft = ls.filter((l) => l.origin === "bill" && !l.maybe).reduce((s, l) => s + Math.max(0, val(l) - settled(l)), 0);
 
   return {
     ls, banks, wallets, cards, earned, otherIn, spentDirect, spentCash, spentCard, toChoose, planned, paidBack,
     spent: spentDirect + spentCash + spentCard + toChoose - paidBack, // what this month's spending really cost
     inBank: banks.reduce((s, b) => s + b.closing, 0),
     inCash: wallets.reduce((s, w) => s + w.closing, 0),
+    // received / paid so far, and what's still to come; balances as they are now (only what's ticked off)
+    received: moneyIn.done, toReceive: moneyIn.left, paidOut: moneyOut.done, toPay: moneyOut.left, billsLeft,
+    inBankNow: banks.reduce((s, b) => s + b.actual, 0),
+    inCashNow: wallets.reduce((s, w) => s + w.actual, 0),
+    incomeLines: income.length, incomeDone: income.filter((l) => l.done).length,
     billsNext: cards.reduce((s, c) => s + c.due, 0),
     open: ls.filter((l) => !l.done && !l.locked).length,
     total: ls.filter((l) => !l.locked).length,
