@@ -1,4 +1,4 @@
-import { N, fmt, todayISO, walletBanks } from "../../domain";
+import { N, fmt, holderOf, todayISO, walletBanks } from "../../domain";
 import { accountLogo } from "../../lib/banks";
 
 /**
@@ -28,7 +28,7 @@ export const isOpen = (l) => !l.done && !l.maybe && l.origin !== "part" && !/^(w
 
 /**
  * Every bank, cash pot and card in a computed month, as one list for the month view.
- * key is "bank:<id>" | "cash:<id>" | "card:<id>". A bank's or cash pot's `opening` is what the month
+ * key is "bank:<id>" | "cash:<id>" | "card:<id>"; holder is whose it is ("" when nobody's named). A bank's or cash pot's `opening` is what the month
  * before handed across, `start` what it really started with; a correction line bridges the two.
  */
 export function monthAccounts(plan, month, mk) {
@@ -40,7 +40,7 @@ export function monthAccounts(plan, month, mk) {
     const sum = (flow) => rows.filter((r) => r.flow === flow).reduce((s, r) => s + r.amt, 0);
     return {
       key, kind, o: L.o, name: L.o.name, rows,
-      logo: accountLogo(plan, kind, L.o),
+      logo: accountLogo(plan, kind, L.o), holder: holderOf(plan, kind, L.o),
       note: kind === "cash" ? "Taken out of " + (walletBanks(plan, L.o).map(bankName).join(", ") || "—") : L.o.note || "",
       opening: L.carried, start: L.opening, closing: L.closing, actual: L.actual, inSum: sum("in"), outSum: sum("out"),
       balance: L.closing, short: L.closing < -0.005, open: rows.filter(isOpen).length,
@@ -51,7 +51,7 @@ export function monthAccounts(plan, month, mk) {
     wallets: month.wallets.map(ledger("cash")),
     cards: month.cards.map((C) => ({
       key: "card:" + C.o.id, kind: "card", o: C.o, name: C.o.name, rows: C.rows,
-      logo: accountLogo(plan, "card", C.o),
+      logo: accountLogo(plan, "card", C.o), holder: holderOf(plan, "card", C.o),
       note: C.o.note || "", bankName: bankName(C.o.bank),
       plan: C.plan, charged: C.charged, paid: C.paid, due: C.due, bill: C.bill, next: C.next,
       balance: C.balance, owed: C.owed, instAhead: C.instAhead, limit: N(C.o.limit) > 0 ? N(C.o.limit) : null, available: C.available, overLimit: C.available !== null && C.available < -0.005,

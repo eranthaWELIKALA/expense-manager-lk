@@ -1,13 +1,16 @@
 /* Plan (profile data) shape, starter templates, validation and pure mutations.
 
    @typedef {{kind: "bank"|"cash"|"card", id: string}} Via
-   @typedef {{id:string, name:string, note?:string, opening:number}} Bank
+   Banks, cash pots and cards are kept in the order the user puts them in (moveItem), and listed in it.
+   Each can name its holder (`holder`: whose account it is); a cash pot or card with none is its bank's.
+
+   @typedef {{id:string, name:string, note?:string, opening:number, holder?:string}} Bank
    @typedef {{id:string, name:string, active?:boolean, variable?:boolean, splits:{bank:string, amount:number}[], past?:object[]}} Income
               (variable: the amount differs each month — `splits` is the estimate; past: see versions.js)
-   @typedef {{id:string, name:string, banks:string[], from:string, amount:number, past?:object[]}} Wallet
+   @typedef {{id:string, name:string, banks:string[], from:string, amount:number, holder?:string, past?:object[]}} Wallet
               (banks: the banks cash is taken out of, `from` the first of them; amount: a withdrawal planned
                every month — older plans only, 0 when there's none: cash comes in with Get cash)
-   @typedef {{id:string, name:string, bank:string, note?:string, limit?:number, dueDay?:number}} Card
+   @typedef {{id:string, name:string, bank:string, note?:string, limit?:number, dueDay?:number, holder?:string}} Card
               (limit: credit limit; dueDay: day of the month the bill must be paid by)
    @typedef {{id:string, name:string, amount:number, via:Via, flow:"out"|"in"|"move", to?:string, active?:boolean, budget?:boolean,
               also?:Via[], startMonth?:string, day?:number, past?:object[]}} Template
@@ -42,6 +45,8 @@ import { canApplyToOneMonth, pastBefore, versionAt, versionedChanges } from "./v
 export const PLAN_VERSION = 6;
 export const PLAN_COLLECTIONS = ["banks", "incomes", "wallets", "cards", "templates", "installments"];
 const MAX_ITEMS_PER_COLLECTION = 500;
+/** Longest account holder name kept. */
+export const HOLDER_MAX = 60;
 const MAX_MONTHS = 600;
 
 /* ---------------- starter templates ---------------- */
@@ -143,7 +148,16 @@ export function normalizePlan(raw) {
   delete out.monthStarts;
   out.templates = out.templates.map((t) => cleanAlso(out, t));
   out.wallets = out.wallets.map(cleanWallet);
+  for (const c of ["banks", "wallets", "cards"]) out[c] = out[c].map(cleanHolder);
   return out;
+}
+
+/** An account's holder: a name, tidied, or none at all. */
+function cleanHolder(o) {
+  if (o.holder === undefined) return o;
+  const { holder, ...rest } = o;
+  const name = typeof holder === "string" ? holder.trim().slice(0, HOLDER_MAX) : "";
+  return name ? { ...rest, holder: name } : rest;
 }
 
 /** A cash pot's banks: a list of ids, once each (older plans have only `from`); `from` is the first. */
@@ -551,6 +565,20 @@ export const updateItem = (d, coll, id, patch) => ({ ...d, [coll]: d[coll].map((
 /** Swap in a complete new version of an item (fields it no longer has are dropped). */
 export const replaceItem = (d, coll, item) => ({ ...d, [coll]: d[coll].map((x) => (x.id === item.id ? item : x)) });
 export const removeItem = (d, coll, id) => ({ ...d, [coll]: d[coll].filter((x) => x.id !== id) });
+
+/**
+ * Move item `id` to position `to` in its list (0 = first), the rest keeping their order. The lists'
+ * order is the user's: banks, cash pots and cards are listed in it everywhere.
+ */
+export function moveItem(d, coll, id, to) {
+  const list = d[coll] || [];
+  const from = list.findIndex((x) => x.id === id);
+  const at = Math.max(0, Math.min(list.length - 1, Math.round(Number(to)) || 0));
+  if (from < 0 || from === at) return d;
+  const next = list.filter((x) => x.id !== id);
+  next.splice(at, 0, list[from]);
+  return { ...d, [coll]: next };
+}
 
 /**
  * Stop cash pot `id`'s planned monthly withdrawal from month `mk` on. Earlier months keep theirs; one

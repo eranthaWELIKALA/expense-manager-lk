@@ -1,6 +1,18 @@
 import React, { useState } from "react";
-import { AccountLogo, cx } from "../../components/ui";
-import { dayMonthLabel, fmt, statementName } from "../../domain";
+import { AccountLogo, Picker, cx } from "../../components/ui";
+import { dayMonthLabel, fmt, groupAccounts, groupingsFor, statementName } from "../../domain";
+
+/* How the list is grouped (see groupAccounts): a choice kept on this device, like the theme. */
+const GROUP_KEY = "mmp-accounts-by";
+const readGrouping = () => { try { return localStorage.getItem(GROUP_KEY) || "type"; } catch { return "type"; } };
+
+const sum = (xs, f) => xs.reduce((s, x) => s + f(x), 0);
+/** A type group's total: what's in the banks or the cash at month end, or what's owed on the cards. */
+const TYPE_TOTAL = {
+  bank: (xs) => fmt(sum(xs, (x) => x.closing)),
+  cash: (xs) => fmt(sum(xs, (x) => x.closing)),
+  card: (xs) => fmt(sum(xs, (x) => x.balance)) + " owed",
+};
 
 const status = (a) => {
   if (a.short) return { text: "goes short", dot: "short" };
@@ -31,23 +43,24 @@ const TodoIcon = ({ size = 16 }) => (
 );
 
 /**
- * Left column of the month view: every account, grouped, plus "Needs a tick".
- * selected: an account key or "open".
+ * Left column of the month view: every account, plus "Needs a tick". Accounts are grouped by type
+ * (banks, cash, cards, each with its total), by the bank behind them, or by holder; always in the
+ * plan's own order. selected: an account key or "open".
  * On narrow screens the list folds into a picker that shows the chosen account (see .accs-pick in plan.css).
  */
-export function AccountList({ accounts, selected, onSelect, openCount }) {
+export function AccountList({ plan, accounts, selected, onSelect, openCount }) {
   const [q, setQ] = useState("");
   const [open, setOpen] = useState(false); // narrow screens only
+  const [by, setBy] = useState(readGrouping);
+  const groupBy = (v) => { try { localStorage.setItem(GROUP_KEY, v); } catch { /* private mode: this visit only */ } setBy(v); };
   const pick = (key) => { setOpen(false); onSelect(key); };
-  const chosen = [...accounts.banks, ...accounts.wallets, ...accounts.cards].find((a) => a.key === selected);
+  const list = [...accounts.banks, ...accounts.wallets, ...accounts.cards];
+  const chosen = list.find((a) => a.key === selected);
   const match = (a) => !q.trim() || a.name.toLowerCase().includes(q.trim().toLowerCase());
-  const total = (xs, f) => xs.reduce((s, x) => s + f(x), 0);
-  const groups = [
-    { label: "Banks", items: accounts.banks, total: fmt(total(accounts.banks, (x) => x.closing)) },
-    { label: "Cash", items: accounts.wallets, total: fmt(total(accounts.wallets, (x) => x.closing)) },
-    { label: "Cards", items: accounts.cards, total: fmt(total(accounts.cards, (x) => x.balance)) + " owed" },
-  ].filter((g) => g.items.length);
-  const all = groups.reduce((n, g) => n + g.items.length, 0);
+  const groupings = groupingsFor(plan);
+  const grouping = groupings.some((g) => g.value === by) ? by : "type";
+  const groups = groupAccounts(plan, list, grouping).map((g) => ({ ...g, total: grouping === "type" ? TYPE_TOTAL[g.key](g.items) : "" }));
+  const all = list.length;
 
   return (
     <nav className={cx("accs", open && "open")} aria-label="Accounts">
@@ -57,12 +70,17 @@ export function AccountList({ accounts, selected, onSelect, openCount }) {
         <span className="accs-pick-r">{all} account{all === 1 ? "" : "s"} <span className="caret" aria-hidden>▾</span></span>
       </button>
       <div className="accs-body" id="accs-body">
-      {all > 5 && (
-        <label className="accs-find">
-          <span className="sr-only">Find an account</span>
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden><circle cx="11" cy="11" r="7" /><path d="M20 20l-3.5-3.5" /></svg>
-          <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find an account" />
-        </label>
+      {all > 2 && (
+        <div className="accs-tools">
+          {all > 5 && (
+            <label className="accs-find">
+              <span className="sr-only">Find an account</span>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden><circle cx="11" cy="11" r="7" /><path d="M20 20l-3.5-3.5" /></svg>
+              <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find an account" />
+            </label>
+          )}
+          <Picker className="accs-by" label="Group by" value={grouping} onChange={groupBy} options={groupings} />
+        </div>
       )}
       <button type="button" className={cx("acc", selected === "open" && "on")} aria-current={selected === "open" || undefined} onClick={() => pick("open")}>
         <TodoIcon />
@@ -73,8 +91,8 @@ export function AccountList({ accounts, selected, onSelect, openCount }) {
         const items = g.items.filter(match);
         if (!items.length) return null;
         return (
-          <div key={g.label} className="accs-grp">
-            <div className="accs-h"><span>{g.label} · {g.items.length}</span><span className="n">{g.total}</span></div>
+          <div key={g.key} className="accs-grp">
+            <div className="accs-h"><span>{g.label} · {g.items.length}</span>{g.total && <span className="n">{g.total}</span>}</div>
             {items.map((a) => <AccountButton key={a.key} a={a} on={selected === a.key} onSelect={pick} />)}
           </div>
         );

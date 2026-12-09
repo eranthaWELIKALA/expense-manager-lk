@@ -350,7 +350,7 @@ export default function MonthPage() {
       )}
 
       <div className="mwork">
-        <AccountList accounts={accounts} selected={current ? current.key : "open"} onSelect={setSelected} openCount={openRows.length} />
+        <AccountList plan={plan} accounts={accounts} selected={current ? current.key : "open"} onSelect={setSelected} openCount={openRows.length} />
         <AccountDetail account={current} openRows={tickRows} autoOpen={autoOpen} hideAuto={hideAuto} onHideAuto={setHideAuto} onPayCard={canEdit ? (id) => setAdding({ payCard: id }) : undefined}
           onStartBalance={canEdit ? (key) => setBalancing({ focus: key }) : undefined} onSetBill={canEdit ? setBilling : undefined} actions={actions} onPayments={(l) => setViewing(l.partOf || { month: mk, key: l.key })} openOnly={openOnly} onOpenOnly={setOpenOnly}
           nextLabel={nextLabel} />

@@ -1,11 +1,13 @@
 import React from "react";
 import { Button, Field, FormModal, MoneyInput, RemoveButton, Select } from "../../components/ui";
 import { useForm } from "../../hooks/useForm";
-import { N, PAY_DAYS, addDays, dateInMonth, dayMonthLabel, firstMonth, fmt, instType, isMonthKey, mLabel, mShort, nextM, numOr, ordinal, uid, walletBanks } from "../../domain";
+import {
+  N, PAY_DAYS, addDays, dateInMonth, dayMonthLabel, firstMonth, fmt, holderOf, instType, isMonthKey, mLabel, mShort, nextM, numOr, ordinal, ownHolder, uid, walletBanks,
+} from "../../domain";
 import { validateAmount, validateDay, validateMonth, validateName } from "../../lib/validation";
 import { bankInfo, cardLogoIds, networkInfo } from "../../lib/banks";
 import {
-  AlsoPaidWithField, BankField, BanksField, CountField, InstallmentFields, LogoField, MoneyField, MonthField, NameField, PaidHowField, PaymentMethodField, TextField,
+  AlsoPaidWithField, BankField, BanksField, CountField, HolderField, InstallmentFields, LogoField, MoneyField, MonthField, NameField, PaidHowField, PaymentMethodField, TextField,
   CHOOSE, decodeAlso, decodeVia, defaultVia, encodeVia, monthChoices, validateVia, viaOrChoose,
 } from "./fields";
 
@@ -19,17 +21,22 @@ const titleFor = (item, noun) => (item ? "Edit " + noun : "Add " + noun);
 /** Keep an explicit logo choice; "" (match the name) isn't stored. */
 const withChoice = (obj, key, value) => { const next = { ...obj }; if (value) next[key] = value; else delete next[key]; return next; };
 
-export function BankModal({ plan: _plan, item, onSave, onClose, onDelete }) {
+/** Who holds a card or cash pot when its own holder is left empty: the holder of bank `bankId`. */
+const bankHolder = (plan, bankId) => ownHolder(plan.banks.find((b) => b.id === bankId));
+
+export function BankModal({ plan, item, onSave, onClose, onDelete }) {
   const form = useForm(
-    { name: str(item?.name), note: str(item?.note), opening: str(item?.opening ?? 0), logo: str(item?.logo) },
+    { name: str(item?.name), holder: ownHolder(item), note: str(item?.note), opening: str(item?.opening ?? 0), logo: str(item?.logo) },
     (v) => ({ name: validateName(v.name), opening: validateAmount(v.opening, { label: "Balance", required: false }) }),
   );
-  const save = form.guard((v) => onSave(withChoice({ ...(item || { id: uid("bk") }), name: v.name.trim(), note: v.note.trim(), opening: numOr(v.opening) }, "logo", v.logo)));
+  const save = form.guard((v) => onSave(withChoice(withChoice({ ...(item || { id: uid("bk") }), name: v.name.trim(), note: v.note.trim(), opening: numOr(v.opening) }, "logo", v.logo),
+    "holder", v.holder.trim())));
   return (
     <FormModal title={titleFor(item, "bank account")} description="Every rupee lives in a bank or a cash pot." submitLabel={item ? "Save" : "Add bank"}
       onSubmit={save} onClose={onClose} onDelete={onDelete}>
       <NameField form={form} placeholder="e.g. Commercial Bank" />
       <LogoField form={form} name="logo" label="Bank" />
+      <HolderField plan={plan} form={form} hint="Optional: whose account it is. The Month page can group accounts by holder." />
       <TextField form={form} name="note" label="Note" placeholder="optional" />
       <MoneyField form={form} name="opening" label="Balance at start" hint="Only used for your very first month; later months carry over automatically." />
     </FormModal>
@@ -45,11 +52,13 @@ export function BankModal({ plan: _plan, item, onSave, onClose, onDelete }) {
 export function WalletModal({ plan, item, startMonth, onSave, onClose, onDelete }) {
   const planned = !!item && N(item.amount) > 0;
   const form = useForm(
-    { name: str(item?.name), banks: item ? walletBanks(plan, item) : plan.banks[0] ? [plan.banks[0].id] : [], stop: true },
+    { name: str(item?.name), holder: ownHolder(item), banks: item ? walletBanks(plan, item) : plan.banks[0] ? [plan.banks[0].id] : [], stop: true },
     (v) => ({ name: validateName(v.name), banks: v.banks.length ? "" : "Pick at least one bank." }),
   );
   const v = form.values;
-  const save = form.guard((vals) => onSave({ ...(item || { id: uid("w"), amount: 0 }), name: vals.name.trim(), banks: vals.banks, from: vals.banks[0] }, { stop: planned && vals.stop }));
+  const save = form.guard((vals) => onSave(withChoice({ ...(item || { id: uid("w"), amount: 0 }), name: vals.name.trim(), banks: vals.banks, from: vals.banks[0] }, "holder", vals.holder.trim()),
+    { stop: planned && vals.stop }));
+  const inherited = bankHolder(plan, v.banks[0]);
   const bankName = (id) => (plan.banks.find((b) => b.id === id) || {}).name || "the bank";
   const month = isMonthKey(startMonth) ? mLabel(startMonth) : "this month";
   return (
@@ -58,6 +67,8 @@ export function WalletModal({ plan, item, startMonth, onSave, onClose, onDelete 
       <NameField form={form} placeholder="e.g. Daily cash" />
       <BanksField plan={plan} form={form} name="banks" label="Taken out of"
         hint={v.banks.length > 1 ? `Get cash offers these banks first, starting with ${bankName(v.banks[0])}.` : "Pick every bank you take cash out of. Get cash offers them first."} />
+      <HolderField plan={plan} form={form} inherited={inherited}
+        hint={"Optional. Left empty, it's the holder of the first bank it's taken out of" + (inherited ? ` (${inherited}).` : ".")} />
       {planned && (
         <label className="check">
           <input type="checkbox" checked={!!v.stop} onChange={(e) => form.set("stop", e.target.checked)} />
@@ -82,7 +93,7 @@ const payByHint = (v) => {
 };
 export function CardModal({ plan, item, onSave, onClose, onDelete }) {
   const form = useForm(
-    { name: str(item?.name), bank: item ? item.bank || "" : plan.banks[0]?.id || "", note: str(item?.note), issuer: str(item?.issuer), network: str(item?.network),
+    { name: str(item?.name), holder: ownHolder(item), bank: item ? item.bank || "" : plan.banks[0]?.id || "", note: str(item?.note), issuer: str(item?.issuer), network: str(item?.network),
       limit: str(item?.limit ?? ""), statementDay: str(item?.statementDay ?? ""), payDays: str(item?.payDays ?? ""), dueDay: str(item?.dueDay ?? "") },
     (v) => ({
       name: validateName(v.name),
@@ -93,7 +104,8 @@ export function CardModal({ plan, item, onSave, onClose, onDelete }) {
     }),
   );
   const save = form.guard((v) => {
-    const card = withChoice(withChoice({ ...(item || { id: uid("c") }), name: v.name.trim(), bank: v.bank, note: v.note.trim() }, "issuer", v.issuer), "network", v.network);
+    const card = withChoice(withChoice(withChoice({ ...(item || { id: uid("c") }), name: v.name.trim(), bank: v.bank, note: v.note.trim() }, "issuer", v.issuer), "network", v.network),
+      "holder", v.holder.trim());
     if (numOr(v.limit) > 0) card.limit = numOr(v.limit); else delete card.limit;
     const whole = (k) => { if (numOr(v[k]) >= 1) card[k] = Math.round(numOr(v[k])); else delete card[k]; };
     whole("statementDay");
@@ -101,6 +113,7 @@ export function CardModal({ plan, item, onSave, onClose, onDelete }) {
     else { whole("dueDay"); delete card.payDays; }
     return onSave(card);
   });
+  const inherited = bankHolder(plan, form.values.bank);
   return (
     <FormModal title={titleFor(item, "card")} description="Charges build up all month; the total debits the bank you choose, next month."
       submitLabel={item ? "Save" : "Add card"} onSubmit={save} onClose={onClose} onDelete={onDelete}>
@@ -113,6 +126,8 @@ export function CardModal({ plan, item, onSave, onClose, onDelete }) {
         hint={form.values.bank
           ? "Next month's balance plans the bill from here. You can still pay it from any bank with Move money → Pay a card."
           : "The bill is kept on the card and paid from whichever bank you choose — but no bank's balance plans for it ahead."} />
+      <HolderField plan={plan} form={form} inherited={inherited}
+        hint={"Optional: whose card it is. Left empty, it's the holder of the bank that pays the bill" + (inherited ? ` (${inherited}).` : ".")} />
       <div className="form-grid">
         <MoneyField form={form} name="limit" label="Credit limit" hint="Optional — shows what's still available." />
         <CountField form={form} name="statementDay" label="Statement date (day of month)" hint="Optional — when the statement is made. Each month's charges go on that month's statement." />
@@ -285,22 +300,25 @@ export function InstallmentModal({ plan, item, startMonth, onSave, onClose, onDe
   );
 }
 
+/** An account's description, after whose it is (its own holder, or its bank's). */
+const withHolder = (plan, kind, o, text) => { const h = holderOf(plan, kind, o); return h ? h + " · " + text : text; };
+
 /** Short one-line description of an item for list views. */
 export const describe = {
-  banks: (plan, b) => ({ sub: b.note || "Bank account", amount: N(b.opening) ? "start " + fmt(b.opening) : "" }),
+  banks: (plan, b) => ({ sub: withHolder(plan, "bank", b, b.note || "Bank account"), amount: N(b.opening) ? "start " + fmt(b.opening) : "" }),
   incomes: (plan, i) => ({
     sub: (i.splits || []).map((s) => (plan.banks.find((b) => b.id === s.bank) || {}).name || "—").join(" + ") + (i.variable ? " · varies" : ""),
     amount: (i.variable ? "≈ " : "") + fmt((i.splits || []).reduce((s, x) => s + N(x.amount), 0)),
   }),
   wallets: (plan, w) => ({
-    sub: "Taken out of " + (walletBanks(plan, w).map((id) => plan.banks.find((b) => b.id === id).name).join(", ") || "—"),
+    sub: withHolder(plan, "cash", w, "Taken out of " + (walletBanks(plan, w).map((id) => plan.banks.find((b) => b.id === id).name).join(", ") || "—")),
     amount: N(w.amount) > 0 ? fmt(w.amount) + " / month planned" : "",
   }),
   cards: (plan, c) => {
     const { issuer, network } = cardLogoIds(plan, c);
     const kind = [bankInfo(issuer)?.name, networkInfo(network)?.name].filter(Boolean).join(" ");
-    return { sub: (kind ? kind + " · " : "") + "Billed to " + ((plan.banks.find((b) => b.id === c.bank) || {}).name || "no bank")
-      + (c.statementDay ? " · statement " + ordinal(c.statementDay) : c.dueDay ? " · pay by " + ordinal(c.dueDay) : "") + (c.note ? " · " + c.note : ""), amount: N(c.limit) > 0 ? "limit " + fmt(c.limit) : "" };
+    return { sub: withHolder(plan, "card", c, (kind ? kind + " · " : "") + "Billed to " + ((plan.banks.find((b) => b.id === c.bank) || {}).name || "no bank")
+      + (c.statementDay ? " · statement " + ordinal(c.statementDay) : c.dueDay ? " · pay by " + ordinal(c.dueDay) : "") + (c.note ? " · " + c.note : "")), amount: N(c.limit) > 0 ? "limit " + fmt(c.limit) : "" };
   },
   templates: (plan, t, viaLabel) => ({
     sub: (t.flow === "move" ? viaLabel(plan, t.via) + " → " + ((plan.banks.find((b) => b.id === t.to) || {}).name || "—")

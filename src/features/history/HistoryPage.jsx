@@ -14,6 +14,7 @@ const KINDS = [
   { id: "setup", tone: "add", re: /^Added\b/, icon: "M12 5v14M5 12h14" },
   { id: "setup", tone: "edit", re: /^Edited\b/, icon: PENCIL },
   { id: "setup", tone: "del", re: /^Deleted\b/, icon: "M6 6l12 12M18 6L6 18" },
+  { id: "setup", tone: "edit", re: /^Changed the order of\b/, icon: "M8 20V4M4 8l4-4 4 4M16 4v16M12 16l4 4 4-4" },
   { id: "undo", re: /^Undid\b/, icon: UNDO },
   { id: "pay", re: /\b(paid|received|scheduled|part paid)\b/i, icon: "M5 12.5l4.5 4.5L19 7.5" },
   { id: "edit", re: /./, icon: PENCIL },

@@ -3,7 +3,7 @@ import { useConfirm } from "../../contexts/ConfirmContext";
 import { useProfile } from "../../contexts/ProfileContext";
 import { useToast } from "../../contexts/ToastContext";
 import {
-  addItem, applyItemChange, canApplyToOneMonth, currentMonthKey, instType, lines, mLabel, mShort, pinPaidHistory, removeItem, replaceItem, saveWallet, usageOf,
+  addItem, applyItemChange, canApplyToOneMonth, currentMonthKey, instType, lines, mLabel, mShort, moveItem, pinPaidHistory, removeItem, replaceItem, saveWallet, usageOf,
   versionedChanges,
 } from "../../domain";
 import { ScopeDialog } from "./ScopeDialog";
@@ -11,12 +11,12 @@ import { BankModal, CardModal, IncomeModal, InstallmentModal, RecurringModal, Wa
 
 /** Everything the UI needs to know about each plan collection. */
 export const COLLECTIONS = {
-  banks: { noun: "bank account", Modal: BankModal },
-  incomes: { noun: "salary", Modal: IncomeModal },
-  wallets: { noun: "cash pot", Modal: WalletModal },
-  cards: { noun: "card", Modal: CardModal },
-  templates: { noun: "monthly item", Modal: RecurringModal },
-  installments: { noun: "installment", Modal: InstallmentModal },
+  banks: { noun: "bank account", plural: "bank accounts", Modal: BankModal },
+  incomes: { noun: "salary", plural: "salaries", Modal: IncomeModal },
+  wallets: { noun: "cash pot", plural: "cash pots", Modal: WalletModal },
+  cards: { noun: "card", plural: "cards", Modal: CardModal },
+  templates: { noun: "monthly item", plural: "monthly items", Modal: RecurringModal },
+  installments: { noun: "installment", plural: "installments and loans", Modal: InstallmentModal },
 };
 
 /** What to call one item — an installment can be a loan or a lease. */
@@ -24,8 +24,8 @@ const nounOf = (coll, item) => (coll === "installments" ? instType(item).noun : 
 
 /* Ledger line keys each collection produces (see domain/ledger.js). */
 const LINE_PREFIX = { incomes: "s:", wallets: "w:", cards: "b:", templates: "t:", installments: "i:" };
-/* Fields that change no figures: names, notes and logos, and the other accounts a budget is offered for (`also`). */
-const COSMETIC = new Set(["name", "note", "logo", "issuer", "network", "also"]);
+/* Fields that change no figures: names, notes, logos and holders, and the other accounts a budget is offered for (`also`). */
+const COSMETIC = new Set(["name", "note", "logo", "issuer", "network", "holder", "also"]);
 /* Payment method / auto-debit changes leave history alone (see pinPaidHistory). */
 const PINNED = new Set(["via", "auto"]);
 /* Edits to these ask which months they apply to (see applyItemChange). */
@@ -59,7 +59,7 @@ const range = (ms) => (ms.length === 1 ? mLabel(ms[0]) : `${mLabel(ms[0])} – $
 /**
  * Add / edit / delete any plan item through modals, with toasts and
  * confirmation for anything destructive or that rewrites past months.
- * Returns {openAdd(coll), openEdit(coll, item), askDelete(coll, item), dialogs, canEdit}.
+ * Returns {openAdd(coll), openEdit(coll, item), askDelete(coll, item), move(coll, id, to), dialogs, canEdit}.
  * Render `dialogs` once in the page.
  */
 export function useItemEditor({ startMonth = currentMonthKey() } = {}) {
@@ -92,6 +92,12 @@ export function useItemEditor({ startMonth = currentMonthKey() } = {}) {
     toast.info(`${cap(noun)} “${item.name}” deleted.`);
     return true;
   }, [canEdit, plan, confirm, update, toast]);
+
+  /* Put item `id` at position `to` of its list: the order it's listed in everywhere. Moves in a row are one history entry. */
+  const move = useCallback((coll, id, to) => {
+    if (!canEdit) return;
+    update((d) => moveItem(d, coll, id, to), { label: `Changed the order of ${COLLECTIONS[coll].plural}`, group: "order:" + coll });
+  }, [canEdit, update]);
 
   /* opts: {stop} — a cash pot's planned withdrawal stops from `startMonth` (saveWallet). */
   const save = (coll, existing) => async (item, opts = {}) => {
@@ -147,5 +153,5 @@ export function useItemEditor({ startMonth = currentMonthKey() } = {}) {
     if (scoping) dialogs = <>{dialogs}<ScopeDialog {...scoping.props} onChoose={settleScope} onClose={() => settleScope(null)} /></>;
   }
 
-  return { openAdd, openEdit, askDelete, dialogs, canEdit };
+  return { openAdd, openEdit, askDelete, move, dialogs, canEdit };
 }

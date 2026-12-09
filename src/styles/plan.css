@@ -57,6 +57,10 @@
 .accs-find:focus-within{border-color:var(--acc);box-shadow:0 0 0 3px var(--accS)}
 .accs-find input{border:none;outline:none;background:none;flex:1;min-width:0;font-size:13px;color:var(--ink)}
 .mmp .accs-find input:focus-visible,.mmp .lsel select:focus-visible{outline:none} /* the box around it shows focus */
+.accs-tools{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:6px}
+.accs-tools .accs-find{flex:1 1 130px;margin:0}
+.accs-tools .accs-by{flex:1 0 auto}
+.accs-tools .accs-by select{flex:1}
 .accs-h{display:flex;justify-content:space-between;gap:8px;padding:12px 10px 4px;font-size:10.5px;font-weight:600;text-transform:uppercase;
   letter-spacing:.09em;color:var(--mute)}
 .acc{display:grid;grid-template-columns:32px minmax(0,1fr) auto;gap:10px;align-items:center;width:100%;min-height:48px;padding:7px 10px;

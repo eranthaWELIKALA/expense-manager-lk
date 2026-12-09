@@ -40,7 +40,7 @@ export function AccountDetail({ account, openRows, autoOpen = 0, hideAuto = fals
     const rows = openOnly ? a.rows.filter(isOpen) : a.rows;
     head = {
       title: a.name, logo: a.logo,
-      badges: <>{a.kind === "cash" && <Badge tone="brass">cash</Badge>}{card && a.late && <Badge tone="flag">bill overdue</Badge>}{card && a.overLimit && <Badge tone="flag">over limit</Badge>}{card && a.over && <Badge tone="flag">over plan</Badge>}{a.short && <Badge tone="flag">short</Badge>}</>,
+      badges: <>{a.holder && <Badge title="Account holder">{a.holder}</Badge>}{a.kind === "cash" && <Badge tone="brass">cash</Badge>}{card && a.late && <Badge tone="flag">bill overdue</Badge>}{card && a.overLimit && <Badge tone="flag">over limit</Badge>}{card && a.over && <Badge tone="flag">over plan</Badge>}{a.short && <Badge tone="flag">short</Badge>}</>,
       note: card
         ? <>{!a.o.bank ? "No bank set — pay it from any bank with Move money" : <>Bills <b>{a.bankName}</b></>}
           {stmtDay(a.o) ? ` · statement on the ${ordinal(stmtDay(a.o))}, pay within ${payDays(a.o)} days` : a.o.dueDay ? " · pay by the " + ordinal(a.o.dueDay) : ""}{a.note ? " · " + a.note : ""}

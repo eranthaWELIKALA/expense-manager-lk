@@ -1,7 +1,7 @@
-import React from "react";
+import React, { useId } from "react";
 import { Field, MoneyInput, Select, TextInput } from "../../components/ui";
 import {
-  INSTALLMENT_TYPES, MONTH_NAMES, currentMonthKey, dayMonthLabel, firstMonth, fmt, instType, isMonthKey, mDiff, mLabel, mShort, mkey, monthsBetween,
+  HOLDER_MAX, INSTALLMENT_TYPES, MONTH_NAMES, currentMonthKey, holderNames, dayMonthLabel, firstMonth, fmt, instType, isMonthKey, mDiff, mLabel, mShort, mkey, monthsBetween,
   nextM, numOr, pm, prevM, statementName, stmtDay, todayISO,
 } from "../../domain";
 import { BANKS, NETWORKS, NO_LOGO, bankInfo, guessBank, guessNetwork, networkInfo } from "../../lib/banks";
@@ -21,6 +21,24 @@ export function TextField({ form, name, label, placeholder, hint }) {
     <Field label={label} hint={hint} error={form.errors[name]}>
       <TextInput value={form.values[name] ?? ""} onChange={form.set(name)} maxLength={120} placeholder={placeholder} />
     </Field>
+  );
+}
+
+/**
+ * Whose account it is (a bank, cash pot or card): any name, offering those already used so each person
+ * is spelled the same way. `inherited`: who holds it when it's left empty (the bank behind it's holder).
+ */
+export function HolderField({ plan, form, name = "holder", inherited, hint }) {
+  const listId = useId();
+  const names = holderNames(plan);
+  return (
+    <>
+      <Field label="Account holder" hint={hint} error={form.errors[name]}>
+        <TextInput value={form.values[name] ?? ""} onChange={form.set(name)} maxLength={HOLDER_MAX} autoComplete="off"
+          list={names.length ? listId : undefined} placeholder={inherited || "optional"} />
+      </Field>
+      {names.length > 0 && <datalist id={listId}>{names.map((n) => <option key={n} value={n} />)}</datalist>}
+    </>
   );
 }
 
