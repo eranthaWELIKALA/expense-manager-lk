@@ -14,8 +14,9 @@ const LOCKED_HINT = { bank: "Comes from elsewhere — change it at the source", 
 /**
  * Right column of the month view: one account's lines, or (account = null)
  * every open line across accounts. `openRows` = [{line, account}] for that view.
+ * panelRef: set to the panel, so the page can scroll it into view when an account is picked.
  */
-export function AccountDetail({ account, openRows, autoOpen = 0, hideAuto = false, onHideAuto, onPayCard, onSetBill, onStartBalance, actions, onPayments, openOnly, onOpenOnly, nextLabel }) {
+export function AccountDetail({ panelRef, account, openRows, autoOpen = 0, hideAuto = false, onHideAuto, onPayCard, onSetBill, onStartBalance, actions, onPayments, openOnly, onOpenOnly, nextLabel }) {
   let head, stats, body;
   if (!account) {
     const toPay = openRows.filter((r) => r.line.flow === "out").reduce((s, r) => s + val(r.line), 0);
@@ -75,7 +76,7 @@ export function AccountDetail({ account, openRows, autoOpen = 0, hideAuto = fals
   }
 
   return (
-    <section className={cx("acctd", account?.short && "warn")} aria-label={head.title}>
+    <section ref={panelRef} className={cx("acctd", account?.short && "warn")} aria-label={head.title}>
       <div className="acct-h">
         {head.logo
           ? <AccountLogo {...head.logo} name={head.title} size="lg" />

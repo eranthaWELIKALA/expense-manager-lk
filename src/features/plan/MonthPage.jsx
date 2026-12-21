@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Banner, Button, SplitStat, StatCard } from "../../components/ui";
 import { useProfile } from "../../contexts/ProfileContext";
@@ -26,6 +26,7 @@ import { useItemEditor } from "../editors/useItemEditor";
 import { useUndo } from "../history/useUndo";
 import { usePayments } from "./usePayments";
 import { PaymentsDialog } from "../budgets/PaymentsDialog";
+import { revealTop } from "./reveal";
 
 /** Where a monthly item paid however you choose sits until it's paid: no account yet. */
 const ANY_ACCOUNT = { key: "choose", kind: "choose", name: "any account" };
@@ -50,6 +51,10 @@ export default function MonthPage() {
   const [selected, setSelected] = useState(null); // account key ("bank:<id>" …) or "open"; null = first account
   const [openOnly, setOpenOnly] = useState(false);
   const [hideAuto, setHideAuto] = useState(false); // "Needs a tick": leave out automatic deductions
+  const [reveal, setReveal] = useState(0); // counts picks in the account list: each brings the account's panel into view
+  const panelRef = useRef(null);
+  const pickAccount = (key) => { setSelected(key); setReveal((n) => n + 1); };
+  useEffect(() => { if (reveal) revealTop(panelRef.current); }, [reveal]);
   const editor = useItemEditor({ startMonth: mk });
   const undo = useUndo();
   const navigate = useNavigate();
@@ -350,8 +355,8 @@ export default function MonthPage() {
       )}
 
       <div className="mwork">
-        <AccountList plan={plan} accounts={accounts} selected={current ? current.key : "open"} onSelect={setSelected} openCount={openRows.length} />
-        <AccountDetail account={current} openRows={tickRows} autoOpen={autoOpen} hideAuto={hideAuto} onHideAuto={setHideAuto} onPayCard={canEdit ? (id) => setAdding({ payCard: id }) : undefined}
+        <AccountList plan={plan} accounts={accounts} selected={current ? current.key : "open"} onSelect={pickAccount} openCount={openRows.length} />
+        <AccountDetail panelRef={panelRef} account={current} openRows={tickRows} autoOpen={autoOpen} hideAuto={hideAuto} onHideAuto={setHideAuto} onPayCard={canEdit ? (id) => setAdding({ payCard: id }) : undefined}
           onStartBalance={canEdit ? (key) => setBalancing({ focus: key }) : undefined} onSetBill={canEdit ? setBilling : undefined} actions={actions} onPayments={(l) => setViewing(l.partOf || { month: mk, key: l.key })} openOnly={openOnly} onOpenOnly={setOpenOnly}
           nextLabel={nextLabel} />
       </div>
