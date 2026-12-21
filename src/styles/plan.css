@@ -61,6 +61,8 @@
 .accs-tools .accs-find{flex:1 1 130px;margin:0}
 .accs-tools .accs-by{flex:1 0 auto}
 .accs-tools .accs-by select{flex:1}
+.accs-kind{flex:1 1 100%}
+.accs-kind button{flex:1}
 .accs-h{display:flex;justify-content:space-between;gap:8px;padding:12px 10px 4px;font-size:10.5px;font-weight:600;text-transform:uppercase;
   letter-spacing:.09em;color:var(--mute)}
 .acc{display:grid;grid-template-columns:32px minmax(0,1fr) auto;gap:10px;align-items:center;width:100%;min-height:48px;padding:7px 10px;
@@ -75,6 +77,16 @@
 .acc-bal{font-size:12.5px;font-weight:600}
 .acc-bal.neg{color:var(--flag)}
 .accs-none{font-size:12.5px;color:var(--mute);padding:10px;margin:0}
+/* wide screens: side by side always, and the list stays in view beside a long account, scrolling inside
+   itself under its pinned tools. --top-h is the sticky top bar's height (set by AppShell); the 12px gap
+   matches where picking an account scrolls its panel to (see reveal.js). */
+@media(min-width:861px){
+  .mwork{flex-wrap:nowrap}
+  .accs{position:sticky;top:calc(var(--top-h,57px) + 12px);max-height:calc(100vh - var(--top-h,57px) - 24px)}
+  .accs-body{overflow-y:auto;min-height:0;scrollbar-width:thin}
+  .accs-tools{position:sticky;top:0;z-index:1;background:var(--card);margin-bottom:0;padding:3px 3px 6px} /* room for focus rings */
+  .accs-body .acc:focus-visible{outline-offset:-2px} /* not cut off at the list's edges */
+}
 
 .acctd{flex:999 1 560px;min-width:0;background:var(--card);border:1px solid var(--line);border-radius:var(--r-lg);overflow:hidden;box-shadow:var(--shadow-sm)}
 .acctd.warn{border-color:var(--flagB)}
@@ -167,6 +179,16 @@
 .opn{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:8px 4px 2px;padding:7px 10px;border-radius:9px;background:var(--paper)}
 .opn .t{font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.08em;color:var(--mute)}
 .opn .v{font-weight:600;font-size:13px}
+/* To do: card bills still to pay, above the lines to tick */
+.tbills{margin-bottom:6px}
+.tbill{display:grid;grid-template-columns:32px minmax(0,1fr) auto auto;gap:10px;align-items:center;padding:8px 6px;border-bottom:1px solid var(--line2)}
+.tbill:last-child{border-bottom:none}
+.tbill-m{min-width:0}
+.tbill-m b{display:block;font-size:13px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tbill-m small{display:block;font-size:11.5px;color:var(--mute)}
+.tbill-m .late{color:var(--flag);font-weight:600}
+.tbill-a{font-size:13px;font-weight:600}
+.tbill-a.neg{color:var(--flag)}
 
 @media(max-width:720px){
   .row{grid-template-columns:22px 1fr auto;grid-template-areas:"chk lbl del" ". nums nums";padding:8px 4px;border-bottom:1px solid var(--line2);border-radius:0}

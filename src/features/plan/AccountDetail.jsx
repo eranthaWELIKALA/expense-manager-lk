@@ -9,27 +9,62 @@ const Stat = ({ label, value, tone, text = false }) => (
   <div className="dstat"><span>{label}</span><b className={cx(!text && "n", tone)}>{value}</b></div>
 );
 
+/**
+ * Card bills still to pay this month, at the top of To do: what's left, by when, and from which bank,
+ * with Pay (onPayCard, omitted when read-only) to pay the card. bills: card accounts with bill.left > 0.
+ */
+function CardBills({ bills, onPayCard }) {
+  return (
+    <div className="tbills">
+      <div className="opn"><span className="t">Card bills to pay · {bills.length}</span><span className="v n">{fmt(bills.reduce((s, c) => s + c.bill.left, 0))}</span></div>
+      {bills.map((c) => (
+        <div key={c.key} className="tbill">
+          <AccountLogo {...c.logo} name={c.name} />
+          <span className="tbill-m">
+            <b>{c.name} bill</b>
+            <small>
+              {c.bill.cycle ? statementName(c.bill.cycle) + " · " : ""}
+              {c.late ? <span className="late">overdue since {dayMonthLabel(c.bill.date)}</span> : c.bill.date ? "pay by " + dayMonthLabel(c.bill.date) : "due this month"}
+              {" · "}{c.bankName ? "from " + c.bankName : "from any bank"}
+            </small>
+          </span>
+          <span className={cx("tbill-a n", c.late && "neg")}>{fmt(c.bill.left)}</span>
+          {onPayCard && <Button size="sm" variant="primary" onClick={() => onPayCard(c.o.id)} aria-label={`Pay ${c.name}`}>Pay</Button>}
+        </div>
+      ))}
+    </div>
+  );
+}
+
 const LOCKED_HINT = { bank: "Comes from elsewhere — change it at the source", cash: "Comes from elsewhere — change it at the source", card: "Set by the installment" };
 
 /**
- * Right column of the month view: one account's lines, or (account = null)
- * every open line across accounts. `openRows` = [{line, account}] for that view.
+ * Right column of the month view: one account's lines, or (account = null) To do: every open line
+ * across accounts, after the card bills still to pay. `openRows` = [{line, account}] for that view
+ * (without the banks' card bill lines, which `bills`, the cards with a bill still to pay, stand for).
  * panelRef: set to the panel, so the page can scroll it into view when an account is picked.
  */
-export function AccountDetail({ panelRef, account, openRows, autoOpen = 0, hideAuto = false, onHideAuto, onPayCard, onSetBill, onStartBalance, actions, onPayments, openOnly, onOpenOnly, nextLabel }) {
+export function AccountDetail({ panelRef, account, openRows, bills = [], autoOpen = 0, hideAuto = false, onHideAuto, onPayCard, onSetBill, onStartBalance, actions, onPayments, openOnly, onOpenOnly, nextLabel }) {
   let head, stats, body;
   if (!account) {
-    const toPay = openRows.filter((r) => r.line.flow === "out").reduce((s, r) => s + val(r.line), 0);
-    head = { title: "Needs a tick", note: "Every unticked line this month, across all accounts" + (hideAuto && autoOpen ? ` · ${autoOpen} auto-debit${autoOpen === 1 ? "" : "s"} hidden` : "") };
+    const billsLeft = bills.reduce((s, c) => s + c.bill.left, 0);
+    const toPay = openRows.filter((r) => r.line.flow === "out").reduce((s, r) => s + val(r.line), 0) + billsLeft;
+    head = { title: "To do", note: "Every unticked line and unpaid card bill this month, across all accounts" + (hideAuto && autoOpen ? ` · ${autoOpen} auto-debit${autoOpen === 1 ? "" : "s"} hidden` : "") };
     stats = [
-      <Stat key="n" label="Open lines" value={openRows.length} />,
-      <Stat key="a" label="Accounts" value={new Set(openRows.map((r) => r.account.key)).size} />,
+      <Stat key="n" label="Lines to tick" value={openRows.length} />,
+      ...(bills.length ? [<Stat key="b" label={"Card bills · " + bills.length} value={fmt(billsLeft)} tone={bills.some((c) => c.late) ? "neg" : undefined} />] : []),
+      <Stat key="a" label="Accounts" value={new Set([...openRows.map((r) => r.account.key), ...bills.map((c) => c.key)]).size} />,
       <Stat key="p" label="Still to pay" value={fmt(toPay)} />,
     ];
+    const autosLeft = hideAuto && autoOpen > 0; // the only lines left are hidden auto-debits
     body = (
       <>
-        <LineHeader showBalance={false} />
-        {openRows.length === 0 && <EmptyState>{hideAuto && autoOpen ? "Only auto-debits are left — they're marked paid on their due day." : "Everything this month is ticked off."}</EmptyState>}
+        {bills.length > 0 && <CardBills bills={bills} onPayCard={onPayCard} />}
+        {bills.length > 0 && openRows.length > 0 && <div className="opn"><span className="t">Lines to tick · {openRows.length}</span></div>}
+        {openRows.length > 0 && <LineHeader showBalance={false} />}
+        {openRows.length === 0 && (autosLeft || !bills.length) && <EmptyState>{autosLeft
+          ? "Only auto-debits are left — they're marked paid on their due day."
+          : "Everything this month is ticked off and paid."}</EmptyState>}
         {openRows.map(({ line, account: a }) => (
           <LineRow key={line.key} line={line} showBalance={false} account={a.name} actions={actions} onPayments={onPayments} lockedHint={LOCKED_HINT[a.kind]} />
         ))}

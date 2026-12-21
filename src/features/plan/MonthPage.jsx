@@ -16,7 +16,7 @@ import { TransferModal } from "../editors/TransferModal";
 import { MonthNav } from "./MonthNav";
 import { AccountList } from "./AccountList";
 import { AccountDetail } from "./AccountDetail";
-import { isOpen, monthAccounts } from "./accounts";
+import { isOpen, monthAccounts, todoOf } from "./accounts";
 import { RollDialog } from "./RollDialog";
 import { StartBalancesDialog } from "./StartBalancesDialog";
 import { CardBillDialog } from "./CardBillDialog";
@@ -50,7 +50,7 @@ export default function MonthPage() {
   const [billing, setBilling] = useState(null); // card id: setting its bill this month from the statement
   const [selected, setSelected] = useState(null); // account key ("bank:<id>" …) or "open"; null = first account
   const [openOnly, setOpenOnly] = useState(false);
-  const [hideAuto, setHideAuto] = useState(false); // "Needs a tick": leave out automatic deductions
+  const [hideAuto, setHideAuto] = useState(false); // "To do": leave out automatic deductions
   const [reveal, setReveal] = useState(0); // counts picks in the account list: each brings the account's panel into view
   const panelRef = useRef(null);
   const pickAccount = (key) => { setSelected(key); setReveal((n) => n + 1); };
@@ -260,8 +260,9 @@ export default function MonthPage() {
     ...allAccounts.flatMap((a) => a.rows.filter(isOpen).map((line) => ({ line, account: a }))),
     ...month.ls.filter((l) => l.choose && isOpen(l)).map((line) => ({ line, account: ANY_ACCOUNT })), // paid however you choose
   ];
-  const autoOpen = openRows.filter((r) => r.line.auto).length;
-  const tickRows = hideAuto ? openRows.filter((r) => !r.line.auto) : openRows;
+  const { bills: dueBills, billsLeft, rows: todo, count: todoCount } = todoOf(accounts, openRows); // To do: card bills, then lines to tick
+  const autoOpen = todo.filter((r) => r.line.auto).length;
+  const tickRows = hideAuto ? todo.filter((r) => !r.line.auto) : todo;
   const current = selected === "open" ? null : allAccounts.find((a) => a.key === selected) || allAccounts[0] || null;
 
   return (
@@ -300,9 +301,9 @@ export default function MonthPage() {
             + (Math.abs(month.paidOut + month.toPay - month.planned) < 1 ? " · on plan" : ` · ${fmt(Math.abs(month.paidOut + month.toPay - month.planned))} ${overPlan ? "over" : "under"} plan`)
             + (month.paidBack > 0.005 ? ` · ${fmt(month.paidBack)} came back` : "")
             + (month.toChoose > 0.005 ? ` · ${fmt(month.toChoose)} of it from any account` : "")} />
-        <StatCard label="Still to tick" value={`${openRows.length} line${openRows.length === 1 ? "" : "s"}`}
-          sub={`across ${new Set(openRows.map((r) => r.account.key)).size} accounts`
-            + (month.billsLeft > 0.005 ? ` · ${fmt(month.billsLeft)} card bills to pay` : "")
+        <StatCard label="Still to do" value={`${todoCount} line${todoCount === 1 ? "" : "s"}`}
+          sub={`${todo.length} to tick across ${new Set(todo.map((r) => r.account.key)).size} accounts`
+            + (dueBills.length ? ` · ${dueBills.length} card bill${dueBills.length === 1 ? "" : "s"}, ${fmt(billsLeft)} to pay` : "")
             + ` · ${fmt(month.billsNext)} card bills in ${nextLabel}`} />
       </div>
 
@@ -355,8 +356,8 @@ export default function MonthPage() {
       )}
 
       <div className="mwork">
-        <AccountList plan={plan} accounts={accounts} selected={current ? current.key : "open"} onSelect={pickAccount} openCount={openRows.length} />
-        <AccountDetail panelRef={panelRef} account={current} openRows={tickRows} autoOpen={autoOpen} hideAuto={hideAuto} onHideAuto={setHideAuto} onPayCard={canEdit ? (id) => setAdding({ payCard: id }) : undefined}
+        <AccountList plan={plan} accounts={accounts} selected={current ? current.key : "open"} onSelect={pickAccount} openCount={todoCount} />
+        <AccountDetail panelRef={panelRef} account={current} openRows={tickRows} bills={dueBills} autoOpen={autoOpen} hideAuto={hideAuto} onHideAuto={setHideAuto} onPayCard={canEdit ? (id) => setAdding({ payCard: id }) : undefined}
           onStartBalance={canEdit ? (key) => setBalancing({ focus: key }) : undefined} onSetBill={canEdit ? setBilling : undefined} actions={actions} onPayments={(l) => setViewing(l.partOf || { month: mk, key: l.key })} openOnly={openOnly} onOpenOnly={setOpenOnly}
           nextLabel={nextLabel} />
       </div>

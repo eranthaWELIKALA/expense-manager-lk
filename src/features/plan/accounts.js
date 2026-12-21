@@ -27,6 +27,18 @@ function correctionRow(kind, L, counted) {
 export const isOpen = (l) => !l.done && !l.maybe && l.origin !== "part" && !/^(wi|tm):/.test(l.key);
 
 /**
+ * To do in a month: the card bills still to pay, whether a bank pays them or not (sooner first), and
+ * the open lines (`openRows`: [{line, account}]) besides the banks' card bill lines, which those bills
+ * stand for. `accounts`: from monthAccounts. Returns {bills (card accounts), billsLeft, rows, count}.
+ */
+export function todoOf(accounts, openRows) {
+  const bills = accounts.cards.filter((c) => c.bill && c.bill.left > 0.005)
+    .sort((a, b) => (a.bill.date || "9999").localeCompare(b.bill.date || "9999"));
+  const rows = openRows.filter((r) => r.line.origin !== "bill");
+  return { bills, billsLeft: bills.reduce((s, c) => s + c.bill.left, 0), rows, count: rows.length + bills.length };
+}
+
+/**
  * Every bank, cash pot and card in a computed month, as one list for the month view.
  * key is "bank:<id>" | "cash:<id>" | "card:<id>"; holder is whose it is ("" when nobody's named). A bank's or cash pot's `opening` is what the month
  * before handed across, `start` what it really started with; a correction line bridges the two.

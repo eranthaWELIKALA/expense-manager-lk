@@ -43,7 +43,7 @@ describe("App", () => {
     await user.click(screen.getByRole("button", { name: /create and open/i }));
 
     // month view renders the plan: the account list, with the first bank open
-    expect(await screen.findByRole("button", { name: /^Needs a tick/ })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: /^To do/ })).toBeTruthy();
     expect(screen.getByRole("heading", { level: 1, name: "Household" })).toBeTruthy();
     expect(screen.getAllByText("Main current").length).toBeGreaterThan(0);
 
@@ -112,7 +112,7 @@ describe("App", () => {
     expect(await screen.findByText(/“Dentist” scheduled on 15 .* it's in/)).toBeTruthy();
     expect(screen.queryByLabelText("Dentist planned")).toBeNull(); // not in this month
     await user.click(screen.getByRole("button", { name: "Next month" }));
-    await user.click(screen.getByRole("button", { name: /^Needs a tick/ })); // every open line, whichever account
+    await user.click(screen.getByRole("button", { name: /^To do/ })); // every open line, whichever account
     expect(await screen.findByLabelText("Dentist planned")).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Previous month" }));
 

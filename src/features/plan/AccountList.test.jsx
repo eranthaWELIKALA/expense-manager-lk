@@ -55,6 +55,37 @@ describe("The Month page's accounts", () => {
     expect(names()).toEqual(["Joint", "Main", "Ravi's bank", "Daily cash", "Joint card", "Main Visa", "Ravi's card"]);
   });
 
+  it("can show one kind at a time with tabs, starting on All", () => {
+    show();
+    const tab = (name) => screen.getByRole("button", { name });
+    expect(tab("All").getAttribute("aria-pressed")).toBe("true");
+    expect(names()).toHaveLength(7);
+    fireEvent.click(tab("Cards"));
+    expect(tab("Cards").getAttribute("aria-pressed")).toBe("true");
+    expect(heads()).toEqual(["Cards · 3"]);
+    expect(names()).toEqual(["Main Visa", "Ravi's card", "Joint card"]);
+    fireEvent.click(tab("Cash"));
+    expect(names()).toEqual(["Daily cash"]);
+    // the tab and the grouping work together: cards, by the bank that pays them
+    fireEvent.change(screen.getByLabelText("Group by"), { target: { value: "bank" } });
+    fireEvent.click(tab("Cards"));
+    expect(heads()).toEqual(["Main · 2", "Joint · 1"]);
+    // and with the search
+    fireEvent.change(screen.getByPlaceholderText("Find an account"), { target: { value: "zzz" } });
+    expect(screen.getByText("No card matches “zzz”.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: /^To do/ })).toBeTruthy(); // always there
+    fireEvent.click(tab("All"));
+    expect(screen.getByText("No account matches “zzz”.")).toBeTruthy();
+  });
+
+  it("only offer tabs for the kinds the plan has, and none for a single kind", () => {
+    show({ ...plan, wallets: [] });
+    expect([...screen.getByRole("group", { name: "Show" }).querySelectorAll("button")].map((b) => b.textContent)).toEqual(["All", "Banks", "Cards"]);
+    cleanup();
+    show({ ...plan, wallets: [], cards: [] });
+    expect(screen.queryByRole("group", { name: "Show" })).toBeNull();
+  });
+
   it("go back to by type when nobody's named any more", () => {
     localStorage.setItem("mmp-accounts-by", "holder");
     const nobody = { ...plan, banks: plan.banks.map(({ holder: _h, ...b }) => b), cards: plan.cards.map(({ holder: _h, ...c }) => c) };
